@@ -1,0 +1,264 @@
+"""paper-manager backend (FastAPI)
+
+起動: uvicorn main:app --port 5050 --reload
+旧Flask版(app.py)からの移行。既存エンドポイントのURL・レスポンス形式は不変。
+"""
+
+import asyncio
+import datetime
+import json
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, File, Form, Header, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel
+
+import citations
+import db
+import gemini
+import sources
+
+INDEX_HTML = Path(__file__).parent / "templates" / "index.html"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.init()
+    yield
+
+
+app = FastAPI(title="paper-manager", lifespan=lifespan)
+
+
+def err(status: int, msg: str) -> JSONResponse:
+    # 旧フロントは data.error を読むため {"detail": ...} ではなくこの形式を維持
+    return JSONResponse({"error": msg}, status_code=status)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # バリデーションエラーも {"error": ...} 形式に統一
+    return err(422, f"リクエスト形式が不正です: {exc.errors()[0].get('msg', '')}")
+
+
+def new_paper(han: str, meta: Optional[dict] = None, analysis: Optional[dict] = None,
+              status: str = "done") -> dict:
+    meta = meta or {}
+    return {
+        "id":        str(uuid.uuid4()),
+        "han":       han,
+        "meta":      meta,
+        "analysis":  analysis or {},
+        "intext":    citations.fmt_intext(meta) if meta else "",
+        "reference": citations.fmt_reference(meta) if meta else "",
+        "memo":      "",
+        "status":    status,
+        "added_at":  datetime.datetime.now().isoformat(),
+    }
+
+
+def _stage1_analysis(result: dict) -> dict:
+    """extract_metaの結果からanalysis部分（テーマ一言・超簡単要約・言語）を取り出す"""
+    return {k: result.get(k) for k in ("theme_oneword", "simple_summary", "language")
+            if result.get(k)}
+
+
+# ── 既存エンドポイント（URL・形式とも不変） ─────────────────────────────
+@app.get("/")
+def index():
+    return FileResponse(INDEX_HTML)
+
+
+@app.get("/api/papers")
+def get_papers():
+    return db.list_papers()
+
+
+@app.post("/api/upload")
+async def upload(pdf: UploadFile = File(None), han: str = Form(""),
+                 x_api_key: Optional[str] = Header(None)):
+    if not pdf:
+        return err(400, "PDFがありません")
+    try:
+        key = gemini.resolve_api_key(x_api_key)
+    except gemini.ApiKeyError as e:
+        return err(401, str(e))
+
+    data = await pdf.read()
+    try:
+        text = await asyncio.to_thread(sources.extract_pdf_text, data)
+        result = await gemini.extract_meta(key, text)
+    except Exception as e:
+        return err(500, gemini.error_message(e))
+
+    paper = new_paper(han, result.get("meta") or {}, _stage1_analysis(result))
+    db.insert_paper(paper)
+    return paper
+
+
+@app.patch("/api/papers/{pid}")
+async def patch_paper(pid: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    paper = db.get_paper(pid)
+    if not paper:
+        return err(404, "not found")
+
+    fields = {}
+    if "memo" in body:
+        fields["memo"] = body["memo"]
+    if "han" in body:
+        fields["han"] = body["han"]
+        # 旧版の挙動を維持：班変更時にintext/referenceを再生成
+        fields["intext"] = citations.fmt_intext(paper["meta"])
+        fields["reference"] = citations.fmt_reference(paper["meta"])
+    if fields:
+        db.update_paper(pid, **fields)
+    return db.get_paper(pid)
+
+
+@app.delete("/api/papers/{pid}")
+def remove_paper(pid: str):
+    db.delete_paper(pid)
+    return {"ok": True}
+
+
+# ── 新規エンドポイント ─────────────────────────────────────────────────
+@app.post("/api/test-key")
+async def test_key(x_api_key: Optional[str] = Header(None)):
+    try:
+        key = gemini.resolve_api_key(x_api_key)
+        await gemini.test_api_key(key)
+        return {"ok": True}
+    except gemini.ApiKeyError as e:
+        return err(401, str(e))
+    except Exception as e:
+        return err(401, f"APIキーが無効です: {gemini.error_message(e)}")
+
+
+class UrlUpload(BaseModel):
+    url: str
+    han: str = ""
+
+
+@app.post("/api/upload/url")
+async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
+    try:
+        meta, text = await sources.resolve_url(body.url)
+    except Exception as e:
+        return err(500, f"URLの取得に失敗しました: {e}")
+
+    analysis = {}
+    if meta is None:
+        # arXiv/DOIでない一般URL → Geminiでメタデータ抽出
+        try:
+            key = gemini.resolve_api_key(x_api_key)
+        except gemini.ApiKeyError as e:
+            return err(401, str(e))
+        if not text.strip():
+            return err(422, "ページからテキストを抽出できませんでした")
+        try:
+            result = await gemini.extract_meta(key, text)
+        except Exception as e:
+            return err(500, gemini.error_message(e))
+        meta = result.get("meta") or {}
+        meta.setdefault("url", body.url)
+        analysis = _stage1_analysis(result)
+
+    paper = new_paper(body.han, meta, analysis)
+    db.insert_paper(paper)
+    return paper
+
+
+# ── SSEストリーミングアップロード（PDF/URL両対応） ──────────────────────
+def _sse(event: str, data) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/upload/stream")
+async def upload_stream(pdf: UploadFile = File(None), url: Optional[str] = Form(None),
+                        han: str = Form(""), x_api_key: Optional[str] = Header(None)):
+    if not pdf and not url:
+        return err(400, "PDFまたはURLを指定してください")
+    try:
+        key = gemini.resolve_api_key(x_api_key)
+    except gemini.ApiKeyError as e:
+        return err(401, str(e))
+
+    pdf_bytes = await pdf.read() if pdf else None
+    return StreamingResponse(
+        _process_stream(key, han, pdf_bytes, url),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes], url: Optional[str]):
+    """SSEイベント列: paper_created → meta → summary → section×8 → done / error"""
+    paper = new_paper(han, status="processing")
+    pid = paper["id"]
+    db.insert_paper(paper)
+    yield _sse("paper_created", paper)
+
+    try:
+        # 1. テキスト取得（arXiv/DOIならメタデータも直接取れる）
+        pre_meta = None
+        if pdf_bytes:
+            text = await asyncio.to_thread(sources.extract_pdf_text, pdf_bytes)
+        else:
+            pre_meta, text = await sources.resolve_url(url)
+
+        # 2. メタデータ確定 + テーマ一言・超簡単要約
+        analysis = {}
+        if pre_meta is not None:
+            meta = pre_meta
+        else:
+            result = await gemini.extract_meta(key, text)
+            meta = result.get("meta") or {}
+            analysis = _stage1_analysis(result)
+
+        intext = citations.fmt_intext(meta)
+        reference = citations.fmt_reference(meta)
+        db.update_paper(pid, meta=meta, analysis=analysis, intext=intext, reference=reference)
+        yield _sse("meta", {"id": pid, "meta": meta, "intext": intext, "reference": reference})
+
+        if pre_meta is not None and text.strip():
+            # arXiv/DOI: アブストラクトから要約系を補完
+            result = await gemini.extract_meta(key, text)
+            analysis = _stage1_analysis(result)
+            if not meta.get("summary_ja"):
+                meta["summary_ja"] = (result.get("meta") or {}).get("summary_ja")
+                db.update_paper(pid, meta=meta)
+        if analysis:
+            db.update_paper(pid, analysis=analysis)
+            yield _sse("summary", {"id": pid, **analysis})
+
+        # 3. 残り8セクションをストリーム生成（1セクション完成ごとに保存・送出）
+        if text.strip():
+            async for section, content in gemini.stream_sections(key, text):
+                analysis[section] = content
+                db.update_paper(pid, analysis=analysis)
+                yield _sse("section", {"id": pid, "section": section, "content": content})
+
+        db.update_paper(pid, status="done")
+        yield _sse("done", db.get_paper(pid))
+    except Exception as e:
+        db.update_paper(pid, status="error")
+        yield _sse("error", {"id": pid, "error": gemini.error_message(e)})
+    finally:
+        # クライアント切断などで途中終了した場合、processingのまま残さない
+        current = db.get_paper(pid)
+        if current and current["status"] == "processing":
+            db.update_paper(pid, status="error")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    print("→ http://localhost:5050 を開いてください")
+    uvicorn.run("main:app", port=5050, reload=True)
