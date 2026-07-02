@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"
+  demote-non-dropping-particle="sort-only" default-locale="en-US">
+
+  <info>
+    <title>Custom Style - English Literature</title>
+    <id>http://www.zotero.org/styles/custom-style-en</id>
+    <link href="http://www.zotero.org/styles/custom-style-en" rel="self"/>
+    <author><name>Custom</name></author>
+    <category citation-format="author-date"/>
+    <category field="humanities"/>
+    <updated>2026-04-03T00:00:00+00:00</updated>
+    <rights license="http://creativecommons.org/licenses/by-sa/3.0/">
+      This work is licensed under a Creative Commons Attribution-ShareAlike 3.0 License
+    </rights>
+  </info>
+
+  <!-- ======== Locale override ======== -->
+  <!-- punctuation-in-quote: moves comma/period inside closing quotation mark
+       e.g., "Title," Journal  (comma inside)  ← American English convention -->
+  <locale xml:lang="en">
+    <style-options punctuation-in-quote="true"/>
+  </locale>
+
+  <!-- ======== Macros ======== -->
+
+  <!-- Authors (bibliography)
+       1st author  : Last, F. M.      ← inverted via name-as-sort-order="first"
+       2nd+ authors: F. M. Last       ← normal order
+       4+ authors  : first 3 + et al. ← et-al-min/use-first set on <bibliography>
+       Example: Smith, J. A., J. B. Jones, and K. C. Brown  -->
+  <macro name="author">
+    <names variable="author">
+      <name name-as-sort-order="first"
+        sort-separator=", "
+        delimiter=", "
+        delimiter-precedes-last="always"
+        delimiter-precedes-et-al="contextual"
+        and="text"
+        initialize-with=". "/>
+      <et-al term="et-al"/>
+      <label form="short" prefix=", "/>
+      <substitute>
+        <names variable="editor"/>
+        <names variable="translator"/>
+        <text macro="title"/>
+      </substitute>
+    </names>
+  </macro>
+
+  <!-- Authors (in-text citation, short form: family names only)
+       3+ authors → first family name + et al.
+       Example: (Smith, 2023)  (Smith and Jones, 2023)  (Smith et al., 2023) -->
+  <macro name="author-short">
+    <names variable="author">
+      <name form="short"
+        delimiter=", "
+        delimiter-precedes-last="contextual"
+        delimiter-precedes-et-al="never"
+        and="text"/>
+      <et-al term="et-al"/>
+      <substitute>
+        <names variable="editor"/>
+        <text variable="title" form="short" quotes="true"/>
+      </substitute>
+    </names>
+  </macro>
+
+  <!-- Year with disambiguation suffix (e.g., 2023a, 2023b) -->
+  <macro name="year-date">
+    <choose>
+      <if variable="issued">
+        <group>
+          <date variable="issued">
+            <date-part name="year"/>
+          </date>
+          <text variable="year-suffix"/>
+        </group>
+      </if>
+      <else>
+        <text term="no date" form="short"/>
+      </else>
+    </choose>
+  </macro>
+
+  <!-- Container / publisher
+       journal article : journal name (italic)
+       book chapter    : book title (italic) + publisher
+       whole book      : publisher
+       other/webpage   : container-title and/or publisher               -->
+  <macro name="container">
+    <choose>
+      <if type="article-journal article-magazine article-newspaper" match="any">
+        <text variable="container-title" font-style="italic"/>
+      </if>
+      <else-if type="chapter paper-conference" match="any">
+        <group delimiter=", ">
+          <text variable="container-title" font-style="italic"/>
+          <text variable="publisher"/>
+        </group>
+      </else-if>
+      <else-if type="book" match="any">
+        <text variable="publisher"/>
+      </else-if>
+      <else>
+        <group delimiter=", ">
+          <text variable="container-title"/>
+          <text variable="publisher"/>
+        </group>
+      </else>
+    </choose>
+  </macro>
+
+  <!-- Volume number (journal articles only) -->
+  <macro name="volume">
+    <choose>
+      <if type="article-journal article-magazine" match="any">
+        <text variable="volume"/>
+      </if>
+    </choose>
+  </macro>
+
+  <!-- Issue number (journal articles only) -->
+  <macro name="issue">
+    <choose>
+      <if type="article-journal article-magazine" match="any">
+        <text variable="issue"/>
+      </if>
+    </choose>
+  </macro>
+
+  <!-- Pages -->
+  <macro name="page">
+    <text variable="page" prefix="pp."/>
+  </macro>
+
+  <!-- URL and access date (rendered only when URL variable exists)
+       Line break before the parenthetical is approximated with a space prefix.
+       Example: (URL: https://example.com, Retrieved on April 3, 2026) -->
+  <macro name="access">
+    <choose>
+      <if variable="URL">
+        <group prefix="(" suffix=")">
+          <text variable="URL" prefix="URL: "/>
+          <date variable="accessed" prefix=", Retrieved on ">
+            <date-part name="month" form="long" suffix=" "/>
+            <date-part name="day" suffix=", "/>
+            <date-part name="year"/>
+          </date>
+        </group>
+      </if>
+    </choose>
+  </macro>
+
+  <!-- ======== In-text citation ======== -->
+  <!-- Output: (Smith, 2023)  (Smith and Jones, 2023)  (Smith et al., 2023)  -->
+  <!-- With locator: (Smith, 2023, p. 10)                                     -->
+  <citation et-al-min="3" et-al-use-first="1"
+    disambiguate-add-year-suffix="true"
+    disambiguate-add-names="true"
+    collapse="year">
+    <sort>
+      <key macro="author"/>
+      <key macro="year-date"/>
+    </sort>
+    <layout prefix="(" suffix=")" delimiter="; ">
+      <group delimiter=", ">
+        <text macro="author-short"/>
+        <text macro="year-date"/>
+      </group>
+      <!-- Page locator: appended as ", p. 10" or ", pp. 10-20" -->
+      <group prefix=", ">
+        <label variable="locator" form="short" suffix=" "/>
+        <text variable="locator"/>
+      </group>
+    </layout>
+  </citation>
+
+  <!-- ======== Bibliography ======== -->
+  <!-- Journal : Smith, J. A., 2023, "Title," Journal Name, 5, 3, pp.10-20.              -->
+  <!-- Book    : Smith, J. A., 2023, "Title," Publisher.                                  -->
+  <!-- Webpage : Smith, J. A., 2023, "Title" (URL: https://…, Retrieved on Apr 3, 2026). -->
+  <!--                                                                                     -->
+  <!-- Title punctuation: quotes="true" + punctuation-in-quote="true" (locale above)      -->
+  <!-- automatically moves the following comma inside the closing quote → "Title,"        -->
+  <!-- When the title is the last element (no following comma), no comma is added.        -->
+  <bibliography hanging-indent="true" et-al-min="4" et-al-use-first="3" entry-spacing="0">
+    <sort>
+      <key macro="author"/>
+      <key macro="year-date"/>
+    </sort>
+    <layout suffix=".">
+      <group delimiter=", ">
+        <text macro="author"/>
+        <text macro="year-date"/>
+        <text variable="title" quotes="true"/>
+        <text macro="container"/>
+        <text macro="volume"/>
+        <text macro="issue"/>
+        <text macro="page"/>
+      </group>
+      <text macro="access" prefix=" "/>
+    </layout>
+  </bibliography>
+
+</style>

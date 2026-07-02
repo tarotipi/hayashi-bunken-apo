@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git init *)",
+      "Bash(printf '.venv/\\\\n__pycache__/\\\\nuploads/\\\\npapers.db\\\\npapers.db-*\\\\n.DS_Store\\\\n')",
+      "Bash(git add *)",
+      "Bash(git commit -m 'Initial commit: Flask版 paper-manager \\(FastAPI移行前の状態\\) *)"
+    ]
+  }
+}

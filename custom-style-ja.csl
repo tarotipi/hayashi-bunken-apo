@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"
+  demote-non-dropping-particle="sort-only" default-locale="ja-JP">
+
+  <info>
+    <title>Custom Style - Japanese Literature</title>
+    <id>http://www.zotero.org/styles/custom-style-ja</id>
+    <link href="http://www.zotero.org/styles/custom-style-ja" rel="self"/>
+    <author><name>Custom</name></author>
+    <category citation-format="author-date"/>
+    <category field="humanities"/>
+    <updated>2026-04-03T00:00:00+00:00</updated>
+    <rights license="http://creativecommons.org/licenses/by-sa/3.0/">
+      This work is licensed under a Creative Commons Attribution-ShareAlike 3.0 License
+    </rights>
+  </info>
+
+  <!-- ======== ロケール上書き ======== -->
+  <locale xml:lang="ja">
+    <terms>
+      <!-- et al. → 「他」（先頭スペースで著者名との区切りを確保） -->
+      <term name="et-al"> 他</term>
+      <term name="no date" form="short">年不詳</term>
+      <term name="editor" form="short">
+        <single>編</single>
+        <multiple>編</multiple>
+      </term>
+      <term name="translator" form="short">
+        <single>訳</single>
+        <multiple>訳</multiple>
+      </term>
+    </terms>
+  </locale>
+
+  <!-- ======== マクロ定義 ======== -->
+
+  <!-- 著者名（文献リスト用 / 全員フルネーム・姓名順）
+       ※ 姓と名の間にスペースが入ります（例：山田 太郎）。
+         スペースを除きたい場合は、Zoteroで姓フィールドにフルネームを入力してください。
+         編者・訳者が代用される場合は「（編）」「（訳）」を自動付与します。 -->
+  <macro name="author">
+    <names variable="author">
+      <name name-as-sort-order="all" sort-separator=" " delimiter="・"
+        delimiter-precedes-last="always" initialize="false"/>
+      <label form="short" prefix="（" suffix="）"/>
+      <substitute>
+        <names variable="editor"/>
+        <names variable="translator"/>
+        <text macro="title"/>
+      </substitute>
+    </names>
+  </macro>
+
+  <!-- 著者名（本文引用用 / 姓のみ短縮形）
+       3名以上 → 第1著者姓 + 他  例：（山田 他 2023） -->
+  <macro name="author-short">
+    <names variable="author">
+      <name form="short" delimiter="・"
+        delimiter-precedes-last="always"
+        delimiter-precedes-et-al="never"/>
+      <et-al term="et-al"/>
+      <substitute>
+        <names variable="editor"/>
+        <text variable="title" form="short"/>
+      </substitute>
+    </names>
+  </macro>
+
+  <!-- 発行年（年次識別子 a/b/c を年の後ろに付与） -->
+  <macro name="year-date">
+    <choose>
+      <if variable="issued">
+        <group>
+          <date variable="issued">
+            <date-part name="year"/>
+          </date>
+          <text variable="year-suffix"/>
+        </group>
+      </if>
+      <else>
+        <text term="no date" form="short"/>
+      </else>
+    </choose>
+  </macro>
+
+  <!-- タイトル（書籍→『』、その他（論文・ウェブ等）→「」） -->
+  <macro name="title">
+    <choose>
+      <if type="book" match="any">
+        <text variable="title" prefix="『" suffix="』"/>
+      </if>
+      <else>
+        <text variable="title" prefix="「" suffix="」"/>
+      </else>
+    </choose>
+  </macro>
+
+  <!-- 収録誌・書籍名（論文誌・収録書は『』で表示） -->
+  <macro name="container">
+    <choose>
+      <if type="article-journal article-magazine article-newspaper
+                 chapter paper-conference" match="any">
+        <text variable="container-title" prefix="『" suffix="』"/>
+      </if>
+    </choose>
+  </macro>
+
+  <!-- 巻号（第X巻Y号 / 論文誌のみ） -->
+  <macro name="locators">
+    <choose>
+      <if type="article-journal article-magazine" match="any">
+        <group>
+          <choose>
+            <if variable="volume">
+              <text variable="volume" prefix="第" suffix="巻"/>
+            </if>
+          </choose>
+          <choose>
+            <if variable="issue">
+              <text variable="issue" suffix="号"/>
+            </if>
+          </choose>
+        </group>
+      </if>
+    </choose>
+  </macro>
+
+  <!-- ページ（pp.X-Y） -->
+  <macro name="page">
+    <text variable="page" prefix="pp."/>
+  </macro>
+
+  <!-- 出版社（書籍・書籍章・会議録のみ） -->
+  <macro name="publisher">
+    <choose>
+      <if type="book chapter paper-conference" match="any">
+        <text variable="publisher"/>
+      </if>
+    </choose>
+  </macro>
+
+  <!-- URL・取得日（URL変数が存在する場合のみ出力）
+       改行の代わりに半角スペースを前置し、括弧内に収める。
+       例：（URL：https://example.com、取得日：2023年4月3日） -->
+  <macro name="access">
+    <choose>
+      <if variable="URL">
+        <group prefix="（" suffix="）">
+          <text variable="URL" prefix="URL："/>
+          <date variable="accessed" prefix="、取得日：">
+            <date-part name="year" suffix="年"/>
+            <date-part name="month" form="numeric" suffix="月"/>
+            <date-part name="day" suffix="日"/>
+          </date>
+        </group>
+      </if>
+    </choose>
+  </macro>
+
+  <!-- ======== 本文引用 ======== -->
+  <!-- 出力例：（山田 2023）（山田 他 2023）（山田・田中 2023） -->
+  <citation et-al-min="3" et-al-use-first="1"
+    disambiguate-add-year-suffix="true"
+    disambiguate-add-names="true"
+    collapse="year">
+    <sort>
+      <key macro="author"/>
+      <key macro="year-date"/>
+    </sort>
+    <layout prefix="（" suffix="）" delimiter="；">
+      <group delimiter=" ">
+        <text macro="author-short"/>
+        <text macro="year-date"/>
+      </group>
+      <!-- ページ指定時：（山田 2023、p.10） -->
+      <group prefix="、">
+        <label variable="locator" form="short"/>
+        <text variable="locator"/>
+      </group>
+    </layout>
+  </citation>
+
+  <!-- ======== 文献リスト ======== -->
+  <!-- 論文例：山田 太郎、2023、「タイトル」、『雑誌名』、第5巻3号、pp.10-20. -->
+  <!-- 書籍例：山田 太郎、2023、『書名』、出版社.                               -->
+  <!-- ウェブ例：山田 太郎、2023、「タイトル」 （URL：…、取得日：…年…月…日）.  -->
+  <bibliography hanging-indent="true" entry-spacing="0">
+    <sort>
+      <key macro="author"/>
+      <key macro="year-date"/>
+    </sort>
+    <layout suffix=".">
+      <group delimiter="、">
+        <text macro="author"/>
+        <text macro="year-date"/>
+        <text macro="title"/>
+        <text macro="container"/>
+        <text macro="locators"/>
+        <text macro="page"/>
+        <text macro="publisher"/>
+      </group>
+      <text macro="access" prefix=" "/>
+    </layout>
+  </bibliography>
+
+</style>

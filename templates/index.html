@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>林ゼミ 論文管理</title>
+<style>
+:root {
+  --a: #3b82f6; --b: #22c55e; --c: #f97316; --d: #a855f7;
+  --bg: #f8fafc; --card: #fff; --border: #e2e8f0;
+  --text: #1e293b; --muted: #64748b;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: 'Hiragino Sans', 'Yu Gothic', sans-serif; background: var(--bg); color: var(--text); }
+
+/* ヘッダー */
+header { background: #fff; border-bottom: 1px solid var(--border); padding: 16px 24px;
+  display: flex; align-items: center; gap: 16px; position: sticky; top: 0; z-index: 10; }
+header h1 { font-size: 18px; font-weight: 700; }
+.count { font-size: 13px; color: var(--muted); margin-left: auto; }
+
+/* メイン */
+main { max-width: 960px; margin: 0 auto; padding: 24px 16px; }
+
+/* アップロードエリア */
+.upload-box { background: var(--card); border: 2px dashed var(--border); border-radius: 12px;
+  padding: 32px; text-align: center; margin-bottom: 24px; transition: border-color .2s; }
+.upload-box.drag { border-color: #3b82f6; background: #eff6ff; }
+.upload-box p { color: var(--muted); font-size: 14px; margin-bottom: 12px; }
+.upload-row { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; }
+.han-select { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
+  font-size: 14px; background: #fff; }
+.btn-upload { padding: 8px 20px; background: #3b82f6; color: #fff; border: none;
+  border-radius: 8px; font-size: 14px; cursor: pointer; }
+.btn-upload:hover { background: #2563eb; }
+#pdf-input { display: none; }
+.upload-status { font-size: 13px; color: var(--muted); margin-top: 10px; min-height: 20px; }
+.uploading { color: #f97316; }
+
+/* フィルター */
+.filters { display: flex; gap: 6px; margin-bottom: 20px; flex-wrap: wrap; }
+.filter-btn { padding: 6px 16px; border-radius: 20px; border: 1px solid var(--border);
+  background: #fff; font-size: 13px; cursor: pointer; transition: all .15s; }
+.filter-btn.active { color: #fff; border-color: transparent; }
+.filter-btn[data-han="all"].active { background: #1e293b; }
+.filter-btn[data-han="A"].active  { background: var(--a); }
+.filter-btn[data-han="B"].active  { background: var(--b); }
+.filter-btn[data-han="C"].active  { background: var(--c); }
+.filter-btn[data-han="D"].active  { background: var(--d); }
+
+/* カードグリッド */
+#cards { display: grid; gap: 16px; }
+
+/* カード */
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+  padding: 20px; position: relative; }
+.card-header { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.han-badge { flex-shrink: 0; padding: 2px 10px; border-radius: 20px; font-size: 12px;
+  font-weight: 700; color: #fff; }
+.han-A { background: var(--a); } .han-B { background: var(--b); }
+.han-C { background: var(--c); } .han-D { background: var(--d); }
+.card-title { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.card-authors { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.card-journal { font-size: 12px; color: var(--muted); font-style: italic; }
+.card-year { font-size: 12px; color: var(--muted); }
+
+/* 要約 */
+.summary { font-size: 13px; color: #334155; background: #f1f5f9; border-radius: 8px;
+  padding: 10px 12px; margin: 12px 0; line-height: 1.6; }
+
+/* ボタン行 */
+.btn-row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.btn-copy { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--border);
+  font-size: 12px; cursor: pointer; background: #fff; transition: all .15s; }
+.btn-copy:hover { background: #f1f5f9; }
+.btn-copy.copied { background: #dcfce7; border-color: #86efac; color: #15803d; }
+.btn-del { margin-left: auto; padding: 5px 10px; border-radius: 6px; border: 1px solid #fca5a5;
+  font-size: 12px; cursor: pointer; background: #fff; color: #ef4444; }
+.btn-del:hover { background: #fee2e2; }
+
+/* メモ */
+.memo-label { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.memo { width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+  font-size: 13px; resize: vertical; min-height: 60px; font-family: inherit; }
+.memo:focus { outline: none; border-color: #93c5fd; }
+.memo-hint { font-size: 11px; color: #94a3b8; margin-top: 3px; }
+
+/* 空状態 */
+.empty { text-align: center; color: var(--muted); padding: 60px 0; font-size: 14px; }
+
+/* トースト */
+#toast { position: fixed; bottom: 24px; right: 24px; background: #1e293b; color: #fff;
+  padding: 10px 18px; border-radius: 8px; font-size: 13px; opacity: 0;
+  transition: opacity .3s; pointer-events: none; z-index: 999; }
+#toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📚 林ゼミ 論文管理</h1>
+  <span class="count" id="count-label"></span>
+</header>
+
+<main>
+  <!-- アップロードエリア -->
+  <div class="upload-box" id="drop-zone">
+    <p>PDFをドラッグ＆ドロップ、またはボタンでアップロード</p>
+    <div class="upload-row">
+      <select class="han-select" id="han-select">
+        <option value="">班を選択</option>
+        <option value="A">A班</option>
+        <option value="B">B班</option>
+        <option value="C">C班</option>
+        <option value="D">D班</option>
+      </select>
+      <button class="btn-upload" onclick="document.getElementById('pdf-input').click()">
+        📄 PDFを選ぶ
+      </button>
+      <input type="file" id="pdf-input" accept=".pdf">
+    </div>
+    <div class="upload-status" id="upload-status"></div>
+  </div>
+
+  <!-- フィルター -->
+  <div class="filters">
+    <button class="filter-btn active" data-han="all">すべて</button>
+    <button class="filter-btn" data-han="A">A班</button>
+    <button class="filter-btn" data-han="B">B班</button>
+    <button class="filter-btn" data-han="C">C班</button>
+    <button class="filter-btn" data-han="D">D班</button>
+  </div>
+
+  <!-- カード一覧 -->
+  <div id="cards"></div>
+</main>
+
+<div id="toast"></div>
+
+<script>
+let papers = [];
+let currentHan = 'all';
+
+// ── 初期ロード ──────────────────────────────────────────────────────
+async function loadPapers() {
+  const res = await fetch('/api/papers');
+  papers = await res.json();
+  render();
+}
+
+// ── レンダリング ────────────────────────────────────────────────────
+function render() {
+  const filtered = currentHan === 'all' ? papers : papers.filter(p => p.han === currentHan);
+  const container = document.getElementById('cards');
+  const label = document.getElementById('count-label');
+  label.textContent = `${papers.length}本 登録済み`;
+
+  if (filtered.length === 0) {
+    container.innerHTML = '<div class="empty">論文がありません。PDFをアップロードしてください。</div>';
+    return;
+  }
+
+  container.innerHTML = filtered.map(p => cardHTML(p)).join('');
+
+  // メモのイベント
+  filtered.forEach(p => {
+    const ta = document.getElementById(`memo-${p.id}`);
+    if (ta) {
+      ta.addEventListener('input', debounce(() => saveMemo(p.id, ta.value), 800));
+    }
+  });
+}
+
+function cardHTML(p) {
+  const m = p.meta || {};
+  const authors = (m.authors || []).slice(0, 3).join(', ') + (m.authors?.length > 3 ? ', et al.' : '');
+  const journal = [m.journal, m.volume, m.issue ? `(${m.issue})` : '', m.pages ? `pp.${m.pages}` : ''].filter(Boolean).join(' ');
+  const summary = m.summary_ja || '要約なし';
+  const keywords = (m.keywords || []).slice(0, 5).map(k => `<span style="background:#e2e8f0;padding:1px 7px;border-radius:4px;font-size:11px;margin-right:4px">${k}</span>`).join('');
+
+  return `
+<div class="card" id="card-${p.id}">
+  <div class="card-header">
+    <span class="han-badge han-${p.han}">${p.han}班</span>
+    <span class="card-title">${m.title || 'タイトル不明'}</span>
+  </div>
+  <div class="card-authors">${authors || '著者不明'}</div>
+  <div class="card-journal">${journal} ${m.year ? `(${m.year})` : ''}</div>
+  ${keywords ? `<div style="margin:8px 0">${keywords}</div>` : ''}
+  <div class="summary">${summary}</div>
+  <div class="btn-row">
+    <button class="btn-copy" onclick="copyText('${p.id}','intext',this)" title="本文中引用をコピー">
+      📋 本文引用コピー
+    </button>
+    <button class="btn-copy" onclick="copyText('${p.id}','reference',this)" title="参考文献用をコピー">
+      📑 参考文献コピー
+    </button>
+    <button class="btn-del" onclick="deletePaper('${p.id}')">🗑 削除</button>
+  </div>
+  <div class="memo-label">メモ</div>
+  <textarea class="memo" id="memo-${p.id}" placeholder="気になった点・D班研究との関連など...">${p.memo || ''}</textarea>
+  <div class="memo-hint">自動保存されます</div>
+</div>`;
+}
+
+// ── コピー ──────────────────────────────────────────────────────────
+const paperMap = () => Object.fromEntries(papers.map(p => [p.id, p]));
+
+function copyText(id, type, btn) {
+  const p = papers.find(x => x.id === id);
+  if (!p) return;
+  const text = type === 'intext' ? p.intext : p.reference;
+  navigator.clipboard.writeText(text).then(() => {
+    btn.classList.add('copied');
+    btn.textContent = type === 'intext' ? '✅ コピー済み' : '✅ コピー済み';
+    setTimeout(() => {
+      btn.classList.remove('copied');
+      btn.textContent = type === 'intext' ? '📋 本文引用コピー' : '📑 参考文献コピー';
+    }, 2000);
+    showToast(type === 'intext' ? `${p.intext}` : '参考文献をコピーしました');
+  });
+}
+
+// ── メモ保存 ────────────────────────────────────────────────────────
+async function saveMemo(id, memo) {
+  await fetch(`/api/papers/${id}`, {
+    method: 'PATCH',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({memo})
+  });
+  const p = papers.find(x => x.id === id);
+  if (p) p.memo = memo;
+}
+
+// ── 削除 ────────────────────────────────────────────────────────────
+async function deletePaper(id) {
+  if (!confirm('この論文を削除しますか？')) return;
+  await fetch(`/api/papers/${id}`, {method: 'DELETE'});
+  papers = papers.filter(p => p.id !== id);
+  render();
+  showToast('削除しました');
+}
+
+// ── フィルター ──────────────────────────────────────────────────────
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentHan = btn.dataset.han;
+    render();
+  });
+});
+
+// ── ファイル選択 ────────────────────────────────────────────────────
+document.getElementById('pdf-input').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (file) uploadFile(file);
+  e.target.value = '';
+});
+
+// ── ドラッグ＆ドロップ ───────────────────────────────────────────────
+const dropZone = document.getElementById('drop-zone');
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('drag');
+  const file = e.dataTransfer.files[0];
+  if (file && file.name.endsWith('.pdf')) uploadFile(file);
+});
+
+// ── アップロード処理 ────────────────────────────────────────────────
+async function uploadFile(file) {
+  const han = document.getElementById('han-select').value;
+  if (!han) { alert('班を選択してください（A/B/C/D）'); return; }
+
+  const status = document.getElementById('upload-status');
+  status.className = 'upload-status uploading';
+  status.textContent = `⏳ ${file.name} を解析中... (Geminiが読んでいます。30秒ほどかかります)`;
+
+  const fd = new FormData();
+  fd.append('pdf', file);
+  fd.append('han', han);
+
+  try {
+    const res = await fetch('/api/upload', {method:'POST', body:fd});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'エラー');
+    papers.unshift(data);
+    render();
+    status.className = 'upload-status';
+    status.textContent = `✅ 「${data.meta?.title || file.name}」を追加しました`;
+    setTimeout(() => status.textContent = '', 4000);
+  } catch(e) {
+    status.className = 'upload-status';
+    status.textContent = `❌ エラー: ${e.message}`;
+  }
+}
+
+// ── トースト ────────────────────────────────────────────────────────
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// ── ユーティリティ ───────────────────────────────────────────────────
+function debounce(fn, ms) {
+  let t;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+// 起動
+loadPapers();
+</script>
+</body>
+</html>

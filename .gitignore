@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+uploads/
+papers.db
+papers.db-*
+.DS_Store
