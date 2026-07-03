@@ -4,6 +4,11 @@ cd "$(dirname "$0")"
 
 echo "=== 論文管理アプリ 起動 ==="
 
+# .env があれば読み込む（GOOGLE_API_KEY のローカルフォールバック用）
+if [ -f .env ]; then
+  set -a; source .env; set +a
+fi
+
 # venv 準備（初回のみ作成。Homebrew Python 3.12 優先）
 if [ ! -d .venv ]; then
   PY=$(command -v /opt/homebrew/bin/python3.12 || command -v python3)

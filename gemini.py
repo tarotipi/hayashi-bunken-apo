@@ -4,6 +4,7 @@ APIキーは X-API-Key ヘッダー > GOOGLE_API_KEY 環境変数 の順で解�
 サーバー側には保存しない（メンバー各自のキーで利用するため）。
 """
 
+import asyncio
 import json
 import os
 import re
@@ -43,12 +44,28 @@ def resolve_api_key(header_key=None) -> str:
 
 
 def _client(key: str) -> genai.Client:
+    # 旧形式 "AIzaSy…"・新形式 "AQ.…" とも Developer API でそのまま使える（実キーで確認済み）
     return genai.Client(api_key=key)
 
 
 async def test_api_key(key: str):
     """キーの疎通確認（モデル情報取得のみ、トークン消費なし）"""
     await _client(key).aio.models.get(model=MODEL_META)
+
+
+_RETRYABLE_CODES = (429, 503)  # レート制限・一時的な高負荷
+
+
+async def _with_retry(coro_fn, attempts=3):
+    """Gemini APIの一時エラー(429/503)を指数バックオフでリトライ"""
+    for i in range(attempts):
+        try:
+            return await coro_fn()
+        except Exception as e:
+            if getattr(e, "code", None) in _RETRYABLE_CODES and i < attempts - 1:
+                await asyncio.sleep(3 * (i + 1) ** 2)  # 3s, 12s
+                continue
+            raise
 
 
 def _strip_fence(raw: str) -> str:
@@ -92,17 +109,41 @@ languageは論文本文の言語。
 
 
 async def extract_meta(key: str, text: str) -> dict:
-    """メタデータ＋theme_oneword＋simple_summary＋language を1コールで取得"""
-    res = await _client(key).aio.models.generate_content(
-        model=MODEL_META,
-        contents=_META_PROMPT + text,
-        config=types.GenerateContentConfig(response_mime_type="application/json"),
-    )
+    """メタデータ＋theme_oneword＋simple_summary＋language を1コールで取得
+
+    flash-liteが高負荷(503)で落ち続ける場合はflashにフォールバック。
+    """
+    async def _call(model):
+        return await _with_retry(lambda: _client(key).aio.models.generate_content(
+            model=model,
+            contents=_META_PROMPT + text,
+            config=types.GenerateContentConfig(response_mime_type="application/json"),
+        ))
+
+    try:
+        res = await _call(MODEL_META)
+    except Exception as e:
+        if getattr(e, "code", None) not in _RETRYABLE_CODES:
+            raise
+        res = await _call(MODEL_ANALYSIS)
     data = json.loads(_strip_fence(res.text))
     # ネスト無しで返すモデルへの保険
     if "meta" not in data:
         data = {"meta": data, "theme_oneword": None, "simple_summary": None, "language": None}
+    if isinstance(data.get("meta"), dict):
+        data["meta"]["source_type"] = _normalize_source_type(data["meta"].get("source_type"))
     return data
+
+
+def _normalize_source_type(st) -> str:
+    """モデルがenum外の値（例: "conference paper"）を返すことがあるため正規化"""
+    s = (st or "").lower()
+    for kind in ("journal", "book", "chapter", "conference", "webpage"):
+        if kind in s:
+            return kind
+    if "web" in s or "site" in s:
+        return "webpage"
+    return "journal"
 
 
 # ── 2段目：残り8セクションをJSONLでストリーム生成 ───────────────────────
@@ -124,32 +165,31 @@ _SECTIONS_PROMPT = '''以下の論文を深く分析し、JSON Lines形式で出
 
 
 async def stream_sections(key: str, text: str):
-    """(section名, content) を1セクション完成するごとにyieldする"""
-    stream = await _client(key).aio.models.generate_content_stream(
+    """(section名, content) を1セクション完成するごとにyieldする
+
+    モデルはJSONL指定でもオブジェクト内に改行を入れてくることがあるため、
+    行分割ではなく raw_decode で「完全なJSONオブジェクト単位」に切り出す。
+    """
+    stream = await _with_retry(lambda: _client(key).aio.models.generate_content_stream(
         model=MODEL_ANALYSIS,
         contents=_SECTIONS_PROMPT + text,
-    )
+    ))
+    decoder = json.JSONDecoder()
     buf = ""
     async for chunk in stream:
         buf += chunk.text or ""
-        while "\n" in buf:
-            line, buf = buf.split("\n", 1)
-            parsed = _parse_jsonl_line(line)
-            if parsed:
-                yield parsed
-    parsed = _parse_jsonl_line(buf)  # 最終行（改行なしで終わる場合）
-    if parsed:
-        yield parsed
-
-
-def _parse_jsonl_line(line: str):
-    line = _strip_fence(line)
-    if not line:
-        return None
-    try:
-        obj = json.loads(line)
-        if isinstance(obj, dict) and obj.get("section") in ANALYSIS_SECTIONS:
-            return obj["section"], obj.get("content")
-    except json.JSONDecodeError:
-        pass  # 破損行はスキップ（後続セクションは生きる）
-    return None
+        while True:
+            start = buf.find("{")
+            if start < 0:
+                buf = ""
+                break
+            try:
+                obj, end = decoder.raw_decode(buf[start:])
+            except json.JSONDecodeError:
+                buf = buf[start:]  # オブジェクトが未完 → 続きのチャンクを待つ
+                break
+            buf = buf[start + end:]
+            if isinstance(obj, dict) and obj.get("section") in ANALYSIS_SECTIONS:
+                yield obj["section"], obj.get("content")
+    if buf.strip("` \n"):
+        print(f"⚠ stream_sections: 未パース残余 {len(buf)}文字: {buf[:120]!r}")

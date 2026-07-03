@@ -168,7 +168,8 @@ async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
         except Exception as e:
             return err(500, gemini.error_message(e))
         meta = result.get("meta") or {}
-        meta.setdefault("url", body.url)
+        if not meta.get("url"):  # Geminiが url: null を返すことがある
+            meta["url"] = body.url
         analysis = _stage1_analysis(result)
 
     paper = new_paper(body.han, meta, analysis)
@@ -222,6 +223,8 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes], url: O
             result = await gemini.extract_meta(key, text)
             meta = result.get("meta") or {}
             analysis = _stage1_analysis(result)
+            if url and not meta.get("url"):
+                meta["url"] = url
 
         intext = citations.fmt_intext(meta)
         reference = citations.fmt_reference(meta)
