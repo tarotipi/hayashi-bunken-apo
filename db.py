@@ -1,29 +1,58 @@
-"""SQLiteストレージ
+"""SQLiteストレージ + ファイル置き場
 
-papers.json（旧Flask版）から初回起動時に自動移行する。
-meta / analysis はネストが深くスキーマも流動的なのでJSON TEXTカラムに格納。
+- DATA_DIR 環境変数（デフォルト: このファイルのdir）配下に papers.db / files/ / thumbs/ を置く。
+  Railwayデプロイ時はボリュームをマウントして DATA_DIR を向ける。
+- papers.json（旧Flask版）から初回起動時に自動移行する。
+- meta / analysis / notes はネストが深くスキーマも流動的なのでJSON TEXTカラムに格納。
+- ゴミ箱: deleted_at が NULL なら通常、値があればゴミ箱行き。
 """
 
+import datetime
 import json
+import os
 import sqlite3
 from pathlib import Path
 
-DB_FILE = Path(__file__).parent / "papers.db"
+DATA_DIR = Path(os.environ.get("DATA_DIR", Path(__file__).parent))
+DB_FILE = DATA_DIR / "papers.db"
+FILES_DIR = DATA_DIR / "files"    # アップロードされた元PDF
+THUMBS_DIR = DATA_DIR / "thumbs"  # 1ページ目サムネイル
 LEGACY_JSON = Path(__file__).parent / "papers.json"
+
+for _d in (DATA_DIR, FILES_DIR, THUMBS_DIR):
+    _d.mkdir(parents=True, exist_ok=True)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS papers (
-  id        TEXT PRIMARY KEY,
-  han       TEXT NOT NULL DEFAULT '',
-  meta      TEXT NOT NULL DEFAULT '{}',
-  analysis  TEXT NOT NULL DEFAULT '{}',
-  intext    TEXT DEFAULT '',
-  reference TEXT DEFAULT '',
-  memo      TEXT DEFAULT '',
-  status    TEXT DEFAULT 'done',
-  added_at  TEXT
+  id         TEXT PRIMARY KEY,
+  han        TEXT NOT NULL DEFAULT '',
+  meta       TEXT NOT NULL DEFAULT '{}',
+  analysis   TEXT NOT NULL DEFAULT '{}',
+  intext     TEXT DEFAULT '',
+  reference  TEXT DEFAULT '',
+  memo       TEXT DEFAULT '',
+  notes      TEXT NOT NULL DEFAULT '{}',
+  status     TEXT DEFAULT 'done',
+  has_pdf    INTEGER NOT NULL DEFAULT 0,
+  deleted_at TEXT,
+  added_at   TEXT
 );
 """
+
+# 旧スキーマからの追加列（PRAGMAで確認してALTER）
+_MIGRATIONS = {
+    "notes":      "ALTER TABLE papers ADD COLUMN notes TEXT NOT NULL DEFAULT '{}'",
+    "has_pdf":    "ALTER TABLE papers ADD COLUMN has_pdf INTEGER NOT NULL DEFAULT 0",
+    "deleted_at": "ALTER TABLE papers ADD COLUMN deleted_at TEXT",
+}
+
+
+def pdf_path(pid: str) -> Path:
+    return FILES_DIR / f"{pid}.pdf"
+
+
+def thumb_path(pid: str) -> Path:
+    return THUMBS_DIR / f"{pid}.png"
 
 
 def _connect():
@@ -34,9 +63,14 @@ def _connect():
 
 
 def init():
-    """テーブル作成＋papers.jsonからの自動移行（初回のみ）"""
+    """テーブル作成＋列マイグレーション＋papers.jsonからの自動移行（初回のみ）"""
     with _connect() as con:
         con.execute(_SCHEMA)
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(papers)")}
+        for col, ddl in _MIGRATIONS.items():
+            if col not in cols:
+                con.execute(ddl)
+                print(f"→ DB移行: {col} 列を追加しました")
         empty = con.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 0
         if empty and LEGACY_JSON.exists():
             legacy = json.loads(LEGACY_JSON.read_text("utf-8"))
@@ -53,23 +87,27 @@ def init():
 
 
 def _to_dict(row):
-    """旧papers.jsonと同一のキー構造（+ analysis, status）で返す"""
+    """旧papers.jsonと同一のキー構造（+ analysis, notes, status, has_pdf, deleted_at）"""
     return {
-        "id":        row["id"],
-        "han":       row["han"],
-        "meta":      json.loads(row["meta"]),
-        "analysis":  json.loads(row["analysis"]),
-        "intext":    row["intext"],
-        "reference": row["reference"],
-        "memo":      row["memo"],
-        "status":    row["status"],
-        "added_at":  row["added_at"],
+        "id":         row["id"],
+        "han":        row["han"],
+        "meta":       json.loads(row["meta"]),
+        "analysis":   json.loads(row["analysis"]),
+        "intext":     row["intext"],
+        "reference":  row["reference"],
+        "memo":       row["memo"],
+        "notes":      json.loads(row["notes"] or "{}"),
+        "status":     row["status"],
+        "has_pdf":    bool(row["has_pdf"]),
+        "deleted_at": row["deleted_at"],
+        "added_at":   row["added_at"],
     }
 
 
-def list_papers():
+def list_papers(trashed: bool = False):
+    cond = "deleted_at IS NOT NULL" if trashed else "deleted_at IS NULL"
     with _connect() as con:
-        rows = con.execute("SELECT * FROM papers ORDER BY added_at").fetchall()
+        rows = con.execute(f"SELECT * FROM papers WHERE {cond} ORDER BY added_at").fetchall()
     return [_to_dict(r) for r in rows]
 
 
@@ -82,17 +120,18 @@ def get_paper(pid):
 def insert_paper(p):
     with _connect() as con:
         con.execute(
-            "INSERT INTO papers (id, han, meta, analysis, intext, reference, memo, status, added_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO papers (id, han, meta, analysis, intext, reference, memo, notes, status, has_pdf, added_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (p["id"], p["han"], json.dumps(p["meta"], ensure_ascii=False),
              json.dumps(p.get("analysis") or {}, ensure_ascii=False),
              p["intext"], p["reference"], p.get("memo", ""),
-             p.get("status", "done"), p["added_at"]),
+             json.dumps(p.get("notes") or {}, ensure_ascii=False),
+             p.get("status", "done"), int(p.get("has_pdf", False)), p["added_at"]),
         )
 
 
 def update_paper(pid, **fields):
-    """指定フィールドのみ更新。dict値はJSONにして保存"""
+    """指定フィールドのみ更新。dict/list値はJSONにして保存"""
     cols, vals = [], []
     for k, v in fields.items():
         cols.append(f"{k}=?")
@@ -102,6 +141,13 @@ def update_paper(pid, **fields):
         con.execute(f"UPDATE papers SET {', '.join(cols)} WHERE id=?", vals)
 
 
+def set_trashed(pid, trashed: bool):
+    update_paper(pid, deleted_at=datetime.datetime.now().isoformat() if trashed else None)
+
+
 def delete_paper(pid):
+    """完全削除（PDF・サムネイルも消す）"""
     with _connect() as con:
         con.execute("DELETE FROM papers WHERE id=?", (pid,))
+    pdf_path(pid).unlink(missing_ok=True)
+    thumb_path(pid).unlink(missing_ok=True)

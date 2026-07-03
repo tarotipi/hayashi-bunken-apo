@@ -9,18 +9,35 @@
 <body>
 
 <header>
-  <h1>📚 林ゼミ 論文管理</h1>
-  <input type="search" id="search" placeholder="🔍 タイトル・著者・キーワード・メモを検索" autocomplete="off">
-  <div class="filters" id="filters">
-    <button class="filter-btn active" data-han="all">すべて</button>
-    <button class="filter-btn" data-han="A">A班</button>
-    <button class="filter-btn" data-han="B">B班</button>
-    <button class="filter-btn" data-han="C">C班</button>
-    <button class="filter-btn" data-han="D">D班</button>
+  <div class="hrow">
+    <h1>📚 林ゼミ 論文管理</h1>
+    <input type="search" id="search" placeholder="🔍 タイトル・著者・キーワード・メモを検索" autocomplete="off">
+    <span class="count" id="count-label"></span>
+    <button class="btn-header" id="btn-export" title="表示中の論文の参考文献リストをABC順でコピー">📑 参考文献コピー</button>
+    <button class="btn-header btn-gear" id="btn-settings" title="APIキー設定">⚙️</button>
   </div>
-  <span class="count" id="count-label"></span>
-  <button class="btn-header" id="btn-export" title="表示中の論文の参考文献リストをABC順でコピー">📑 参考文献コピー</button>
-  <button class="btn-header btn-gear" id="btn-settings" title="APIキー設定">⚙️</button>
+  <div class="hrow toolbar">
+    <div class="filters" id="filters">
+      <button class="filter-btn" data-han="all">すべて</button>
+      <button class="filter-btn" data-han="A">A班</button>
+      <button class="filter-btn" data-han="B">B班</button>
+      <button class="filter-btn" data-han="C">C班</button>
+      <button class="filter-btn" data-han="D">D班</button>
+    </div>
+    <select id="sort-select" title="並び替え">
+      <option value="added_desc">追加が新しい順</option>
+      <option value="added_asc">追加が古い順</option>
+      <option value="year_desc">出版年が新しい順</option>
+      <option value="year_asc">出版年が古い順</option>
+      <option value="author_asc">第1著者（ABC順）</option>
+      <option value="title_asc">タイトル（ABC順）</option>
+    </select>
+    <div class="view-toggle" id="view-toggle">
+      <button data-view="list" title="リストビュー">☰ リスト</button>
+      <button data-view="gallery" title="ギャラリービュー">▦ ギャラリー</button>
+    </div>
+    <button class="btn-header" id="btn-trash">🗑 ゴミ箱</button>
+  </div>
 </header>
 
 <main>
@@ -31,13 +48,7 @@
       <button class="utab" data-mode="url">🔗 URL</button>
     </div>
     <div class="upload-row">
-      <select class="han-select" id="han-select">
-        <option value="">班を選択</option>
-        <option value="A">A班</option>
-        <option value="B">B班</option>
-        <option value="C">C班</option>
-        <option value="D">D班</option>
-      </select>
+      <button class="han-chip" id="han-chip" title="クリックで追加先の班を変更">追加先: A班</button>
       <span id="pane-pdf">
         <button class="btn-upload" id="btn-pick">📄 PDFを選ぶ</button>
         <input type="file" id="pdf-input" accept=".pdf" multiple hidden>
@@ -47,13 +58,27 @@
         <button class="btn-upload" id="btn-url">追加</button>
       </span>
     </div>
-    <p class="upload-hint" id="upload-hint">PDFはこの枠にドラッグ＆ドロップでもOK</p>
+    <p class="upload-hint" id="upload-hint">PDFはこの枠にドラッグ＆ドロップでもOK（追加先は上の班フィルターに連動）</p>
     <div class="upload-status" id="upload-status"></div>
   </div>
 
-  <!-- カード一覧 -->
-  <div id="cards"></div>
+  <!-- 一覧（リスト/ギャラリー） -->
+  <div id="cards" class="view-list"></div>
 </main>
+
+<!-- 詳細モーダル -->
+<div class="modal-overlay" id="detail-modal" hidden>
+  <div class="modal modal-detail">
+    <div id="detail-head"></div>
+    <div class="card-tabs" id="detail-tabs">
+      <button class="ctab" data-tab="summary">サマリー</button>
+      <button class="ctab" data-tab="full">フル</button>
+      <button class="ctab" data-tab="cite">引用</button>
+    </div>
+    <div id="detail-body"></div>
+    <div id="detail-memos"></div>
+  </div>
+</div>
 
 <!-- 設定モーダル -->
 <div class="modal-overlay" id="settings-modal" hidden>

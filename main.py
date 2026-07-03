@@ -59,6 +59,23 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="paper-manager", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+app.mount("/thumbs", StaticFiles(directory=db.THUMBS_DIR), name="thumbs")
+
+
+def _store_pdf(pid: str, pdf_bytes: bytes):
+    """元PDFの保存＋サムネイル生成（CPU/IOバウンド、to_threadで呼ぶ）"""
+    db.pdf_path(pid).write_bytes(pdf_bytes)
+    try:
+        sources.make_thumbnail(pdf_bytes, db.thumb_path(pid))
+    except Exception as e:
+        print(f"⚠ サムネイル生成失敗 ({pid}): {e}")
+    db.update_paper(pid, has_pdf=1)
+
+
+def _light(p: dict) -> dict:
+    """一覧用の軽量表現（重いanalysis本文を省く。テーマ一言だけ残す）"""
+    a = p.get("analysis") or {}
+    return {**p, "analysis": {k: a.get(k) for k in ("theme_oneword", "language") if a.get(k)}}
 
 
 def err(status: int, msg: str) -> JSONResponse:
@@ -103,8 +120,26 @@ def index():
 
 
 @app.get("/api/papers")
-def get_papers():
-    return db.list_papers()
+def get_papers(trash: int = 0, light: int = 0):
+    papers = db.list_papers(trashed=bool(trash))
+    return [_light(p) for p in papers] if light else papers
+
+
+@app.get("/api/papers/{pid}")
+def get_paper(pid: str):
+    paper = db.get_paper(pid)
+    return paper if paper else err(404, "not found")
+
+
+@app.get("/api/papers/{pid}/pdf")
+def download_pdf(pid: str):
+    path = db.pdf_path(pid)
+    if not path.exists():
+        return err(404, "この論文のPDFは保存されていません（URL登録または旧データ）")
+    paper = db.get_paper(pid)
+    title = ((paper or {}).get("meta") or {}).get("title") or pid
+    fname = "".join(c for c in title if c not in '\\/:*?"<>|')[:80] + ".pdf"
+    return FileResponse(path, media_type="application/pdf", filename=fname)
 
 
 @app.post("/api/upload")
@@ -126,7 +161,8 @@ async def upload(pdf: UploadFile = File(None), han: str = Form(""),
 
     paper = new_paper(han, result.get("meta") or {}, _stage1_analysis(result))
     db.insert_paper(paper)
-    return paper
+    await asyncio.to_thread(_store_pdf, paper["id"], data)
+    return db.get_paper(paper["id"])
 
 
 @app.patch("/api/papers/{pid}")
@@ -142,6 +178,10 @@ async def patch_paper(pid: str, request: Request):
     fields = {}
     if "memo" in body:
         fields["memo"] = body["memo"]
+    if "notes" in body and isinstance(body["notes"], dict):
+        fields["notes"] = {**paper["notes"], **body["notes"]}  # 部分更新
+    if "trashed" in body:
+        db.set_trashed(pid, bool(body["trashed"]))
     if "han" in body:
         fields["han"] = body["han"]
         # 旧版の挙動を維持：班変更時にintext/referenceを再生成
@@ -156,6 +196,7 @@ async def patch_paper(pid: str, request: Request):
 
 @app.delete("/api/papers/{pid}")
 def remove_paper(pid: str):
+    """完全削除（PDF・サムネも消える）。通常の削除はPATCH trashed=true（ゴミ箱行き）"""
     db.delete_paper(pid)
     return {"ok": True}
 
@@ -181,7 +222,7 @@ class UrlUpload(BaseModel):
 @app.post("/api/upload/url")
 async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
     try:
-        meta, text = await sources.resolve_url(body.url)
+        meta, text, pdf_bytes = await sources.resolve_url(body.url)
     except Exception as e:
         return err(500, f"URLの取得に失敗しました: {e}")
 
@@ -205,7 +246,9 @@ async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
 
     paper = new_paper(body.han, meta, analysis)
     db.insert_paper(paper)
-    return paper
+    if pdf_bytes:
+        await asyncio.to_thread(_store_pdf, paper["id"], pdf_bytes)
+    return db.get_paper(paper["id"])
 
 
 # ── SSEストリーミングアップロード（PDF/URL両対応） ──────────────────────
@@ -239,12 +282,15 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes], url: O
     yield _sse("paper_created", paper)
 
     try:
-        # 1. テキスト取得（arXiv/DOIならメタデータも直接取れる）
+        # 1. テキスト取得（arXiv/DOIならメタデータも直接取れる。arXiv・PDF直リンクはPDF本体も）
         pre_meta = None
         if pdf_bytes:
             text = await asyncio.to_thread(sources.extract_pdf_text, pdf_bytes)
         else:
-            pre_meta, text = await sources.resolve_url(url)
+            pre_meta, text, pdf_bytes = await sources.resolve_url(url)
+        if pdf_bytes:
+            await asyncio.to_thread(_store_pdf, pid, pdf_bytes)
+            yield _sse("pdf", {"id": pid, "has_pdf": True})
 
         # 2. メタデータ確定 + テーマ一言・超簡単要約
         analysis = {}

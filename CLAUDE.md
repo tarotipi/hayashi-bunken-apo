@@ -32,8 +32,11 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 - **エラー形式は `{"error": "..."}` 固定**（フロントが `data.error` を読む。FastAPI標準の `detail` にしない。バリデーションも `main.py` のハンドラで変換済み）
 - **既存APIのURL・レスポンスキーは互換維持**: GET /api/papers, POST /api/upload, PATCH·DELETE /api/papers/{id}。新フィールドは追加のみ
 - **SSEイベント列**（POST /api/upload/stream, multipart: pdf or url + han）:
-  `paper_created → meta → summary → section×8 → done`／失敗時 `error`。
+  `paper_created → (pdf) → meta → summary → section×8 → done`／失敗時 `error`。
   フロントは EventSource ではなく fetch+ReadableStream で購読（POSTのため）
+- **ストレージ**: `DATA_DIR` 環境変数（デフォルト: プロジェクトdir）配下に papers.db / files/（元PDF）/ thumbs/（1ページ目サムネ）。Railwayではボリュームを DATA_DIR に向ける
+- **ゴミ箱**: PATCH `{"trashed": true/false}` で deleted_at を設定/解除。DELETE は完全削除（ファイルも消える）。一覧は `?trash=1` でゴミ箱、`?light=1` で analysis 省略版（一覧表示用）
+- **UI**: リスト/ギャラリー切替＋詳細モーダル。一覧は light データ、詳細は `GET /api/papers/{id}` で遅延取得。メモは memo（気づき）＋ notes JSON（question / relation）の3枠
 - **Gemini 2段階**: ①メタデータ+テーマ+要約（flash-lite→503時flashフォールバック）②残り8セクションをJSONLストリーム（flash、thinkingデフォルトON）。パーサは `raw_decode` ベース（モデルがJSON内に改行を入れるため行分割禁止）
 - **APIキー解決順**: `X-API-Key` ヘッダー > `GOOGLE_API_KEY` 環境変数。サーバーに保存しない
 - **DB**: sqlite3直（ORMなし）。meta/analysisはJSON TEXTカラム。起動時に papers.json 自動取込（初回）と引用フォーマット再生成（冪等）が走る

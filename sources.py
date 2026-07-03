@@ -1,5 +1,6 @@
-"""入力ソース処理：PDFテキスト抽出 / URL取得 / arXiv・CrossRefメタデータ取得"""
+"""入力ソース処理：PDFテキスト抽出・サムネイル / URL取得 / arXiv・CrossRefメタデータ取得"""
 
+import asyncio
 import re
 import xml.etree.ElementTree as ET
 
@@ -22,6 +23,17 @@ def extract_pdf_text(data: bytes) -> str:
     text = "\n".join(p.get_text() for p in doc)
     doc.close()
     return text[:MAX_TEXT]
+
+
+def make_thumbnail(data: bytes, out_path, width: int = 320):
+    """PDF1ページ目をサムネイルPNGに（CPUバウンド、to_threadで呼ぶこと）"""
+    import fitz
+    doc = fitz.open(stream=data, filetype="pdf")
+    page = doc[0]
+    zoom = width / page.rect.width
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+    pix.save(str(out_path))
+    doc.close()
 
 
 # ── 著者名フォーマット ─────────────────────────────────────────────────
@@ -134,34 +146,52 @@ async def fetch_crossref_meta(doi: str):
 
 
 # ── 一般URL ───────────────────────────────────────────────────────────
-async def fetch_url_text(url: str) -> str:
-    """一般URLからテキスト抽出。PDFならfitz、HTMLならBeautifulSoup"""
+async def fetch_arxiv_pdf(arxiv_id: str):
+    """arXivからPDF本体を取得（失敗してもNoneを返してアブストラクトで続行）"""
+    try:
+        async with httpx.AsyncClient(**_HTTP) as client:
+            res = await client.get(f"https://arxiv.org/pdf/{arxiv_id}")
+            res.raise_for_status()
+        return res.content if res.content[:4] == b"%PDF" else None
+    except Exception:
+        return None
+
+
+async def fetch_url_general(url: str):
+    """一般URLから (text, pdf_bytes or None)。PDF直リンクならバイト列も返す"""
     async with httpx.AsyncClient(**_HTTP) as client:
         res = await client.get(url)
         res.raise_for_status()
 
     ctype = res.headers.get("content-type", "")
-    if "pdf" in ctype or url.lower().endswith(".pdf"):
-        return extract_pdf_text(res.content)
+    if "pdf" in ctype or url.lower().endswith(".pdf") or res.content[:4] == b"%PDF":
+        text = await asyncio.to_thread(extract_pdf_text, res.content)
+        return text, res.content
 
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(res.text, "html.parser")
     for tag in soup(["script", "style", "nav", "footer", "header"]):
         tag.decompose()
     text = re.sub(r"\n{3,}", "\n\n", soup.get_text("\n")).strip()
-    return text[:MAX_TEXT]
+    return text[:MAX_TEXT], None
 
 
 async def resolve_url(url: str):
-    """URLを解決して (meta or None, text) を返す。
+    """URLを解決して (meta or None, text, pdf_bytes or None) を返す。
 
-    arXiv / DOI はAPIで直接メタデータ取得（Gemini不要パス）。
-    それ以外は本文テキストのみ返し、メタデータ抽出はGeminiに任せる。
+    - arXiv: APIでメタデータ + PDF本体も自動取得（全文解析・サムネ用）
+    - DOI: CrossRef APIでメタデータ（Gemini不要パス）、本文はアブストラクトのみ
+    - それ以外: テキスト抽出のみ返し、メタデータ抽出はGeminiに任せる
     """
     arxiv_id = detect_arxiv_id(url)
     if arxiv_id:
-        return await fetch_arxiv_meta(arxiv_id)
+        meta, abstract = await fetch_arxiv_meta(arxiv_id)
+        pdf = await fetch_arxiv_pdf(arxiv_id)
+        text = (await asyncio.to_thread(extract_pdf_text, pdf)) if pdf else abstract
+        return meta, text, pdf
     doi = detect_doi(url)
     if doi:
-        return await fetch_crossref_meta(doi)
-    return None, await fetch_url_text(url)
+        meta, abstract = await fetch_crossref_meta(doi)
+        return meta, abstract, None
+    text, pdf = await fetch_url_general(url)
+    return None, text, pdf
