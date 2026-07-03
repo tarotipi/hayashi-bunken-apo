@@ -101,7 +101,9 @@ _META_PROMPT = '''以下の論文テキストを読み、JSONのみを返して�
   "language": "ja|en"
 }
 
-不明な項目は null。authorsは第1著者のみ "Last, F. M." 形式、2人目以降は "F. M. Last" 形式。
+不明な項目は null。
+authorsの形式：英語論文は第1著者のみ "Last, F. M."、2人目以降は "F. M. Last"。
+日本語論文は全員フルネームを「姓 名」（例: "山田 太郎"、姓と名の間に半角スペース）。
 languageは論文本文の言語。
 
 論文テキスト:

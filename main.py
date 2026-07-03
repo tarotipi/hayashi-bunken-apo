@@ -26,9 +26,34 @@ import sources
 INDEX_HTML = Path(__file__).parent / "templates" / "index.html"
 
 
+def _added_date(paper) -> datetime.date:
+    """added_at（ISO文字列）→ date。webpage引用の「取得日」に使う"""
+    try:
+        return datetime.datetime.fromisoformat(paper["added_at"]).date()
+    except (ValueError, TypeError, KeyError):
+        return datetime.date.today()
+
+
+def _regenerate_citations():
+    """引用フォーマット変更を既存データに反映（起動時・冪等）"""
+    changed = 0
+    for p in db.list_papers():
+        if not p["meta"]:
+            continue
+        lang = citations.detect_lang(p["meta"], p["analysis"])
+        intext = citations.fmt_intext(p["meta"], lang)
+        reference = citations.fmt_reference(p["meta"], lang, accessed=_added_date(p))
+        if intext != p["intext"] or reference != p["reference"]:
+            db.update_paper(p["id"], intext=intext, reference=reference)
+            changed += 1
+    if changed:
+        print(f"→ 引用フォーマットを{changed}件再生成しました")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init()
+    _regenerate_citations()
     yield
 
 
@@ -50,13 +75,15 @@ async def validation_error(request: Request, exc: RequestValidationError):
 def new_paper(han: str, meta: Optional[dict] = None, analysis: Optional[dict] = None,
               status: str = "done") -> dict:
     meta = meta or {}
+    analysis = analysis or {}
+    lang = citations.detect_lang(meta, analysis)
     return {
         "id":        str(uuid.uuid4()),
         "han":       han,
         "meta":      meta,
-        "analysis":  analysis or {},
-        "intext":    citations.fmt_intext(meta) if meta else "",
-        "reference": citations.fmt_reference(meta) if meta else "",
+        "analysis":  analysis,
+        "intext":    citations.fmt_intext(meta, lang) if meta else "",
+        "reference": citations.fmt_reference(meta, lang) if meta else "",
         "memo":      "",
         "status":    status,
         "added_at":  datetime.datetime.now().isoformat(),
@@ -118,8 +145,10 @@ async def patch_paper(pid: str, request: Request):
     if "han" in body:
         fields["han"] = body["han"]
         # 旧版の挙動を維持：班変更時にintext/referenceを再生成
-        fields["intext"] = citations.fmt_intext(paper["meta"])
-        fields["reference"] = citations.fmt_reference(paper["meta"])
+        lang = citations.detect_lang(paper["meta"], paper["analysis"])
+        fields["intext"] = citations.fmt_intext(paper["meta"], lang)
+        fields["reference"] = citations.fmt_reference(paper["meta"], lang,
+                                                      accessed=_added_date(paper))
     if fields:
         db.update_paper(pid, **fields)
     return db.get_paper(pid)
@@ -228,8 +257,9 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes], url: O
             if url and not meta.get("url"):
                 meta["url"] = url
 
-        intext = citations.fmt_intext(meta)
-        reference = citations.fmt_reference(meta)
+        lang = citations.detect_lang(meta, analysis)
+        intext = citations.fmt_intext(meta, lang)
+        reference = citations.fmt_reference(meta, lang)
         db.update_paper(pid, meta=meta, analysis=analysis, intext=intext, reference=reference)
         yield _sse("meta", {"id": pid, "meta": meta, "intext": intext, "reference": reference})
 
