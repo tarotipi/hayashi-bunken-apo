@@ -26,7 +26,7 @@ import sources
 from appointments import router as appointments_router
 
 INDEX_HTML = Path(__file__).parent / "templates" / "index.html"
-# アポ管理のフロントは段階2で追加（templates/appointments.html）。段階1はAPIのみ。
+APPOINTMENTS_HTML = Path(__file__).parent / "templates" / "appointments.html"
 
 
 def _added_date(paper) -> datetime.date:
@@ -131,6 +131,11 @@ def _stage1_tags(result: dict) -> list:
 @app.get("/")
 def index():
     return FileResponse(INDEX_HTML)
+
+
+@app.get("/appointments")
+def appointments_page():
+    return FileResponse(APPOINTMENTS_HTML)
 
 
 @app.get("/api/papers")

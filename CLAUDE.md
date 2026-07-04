@@ -26,6 +26,8 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 | APIエンドポイント・SSEイベント | `main.py` |
 | PDF抽出・URL/arXiv/CrossRef処理 | `sources.py` |
 | DBスキーマ・保存処理 | `db.py`（スキーマ変更時は papers.db のマイグレーションに注意） |
+| アポ管理のUI | `static/appt.js`・`static/appt.css`・`templates/appointments.html` |
+| アポ管理のAPI・ステータス判定 | `appointments.py`（/api/appt）・`appt_db.py` |
 
 ## アーキテクチャ要点（変えるときは影響先を確認）
 
@@ -44,6 +46,10 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 - **APIキー解決順**: `X-API-Key` ヘッダー > `GOOGLE_API_KEY` 環境変数。サーバーに保存しない
 - **DB**: sqlite3直（ORMなし）。meta/analysisはJSON TEXTカラム。起動時に papers.json 自動取込（初回）と引用フォーマット再生成（冪等）が走る
 - **引用フォーマット**は `custom-style-en.csl` / `custom-style-ja.csl` の仕様を `citations.py` に直実装。言語は `analysis.language`（Gemini判定）→日本語文字ヒューリスティックの順。**CSLファイル自体・9セクションのJSONスキーマは変更禁止**（project_v2.md指定）
+- **アポ管理（/appointments）**: フィールドワークの人まわり管理。papers機能とは完全分離（appt_db.py / appointments.py / appt.js。既存ファイルへの変更はヘッダーのリンク1個とルート1個のみ）。Gemini不使用。
+  - ステータスは事実から自動判定: 過去面談or議事録→面談済み / 未来面談→アポ確定 / 接点イベントあり→連絡中 / なし→未着手。`status_override`で手動上書き（""で自動に戻る）
+  - 一覧は緊急度順（今週×準備未完了が最上位）。今週=月曜始まりの日曜まで。面談作成で定番準備タスク3件が自動挿入
+  - 議事録は生テキストをそのまま保持（将来のAI整形用に加工禁止）。UIの単純さ最優先＝項目・状態を増やさない（ユーザー方針）
 
 ## 既知の注意点
 

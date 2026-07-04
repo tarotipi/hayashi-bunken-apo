@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>林ゼミ アポ管理</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/appt.css">
+</head>
+<body class="appt">
+
+<header>
+  <div class="hrow">
+    <h1>🤝 林ゼミ アポ管理</h1>
+    <span class="count" id="count-label"></span>
+    <button class="btn-primary" id="btn-add">＋ ステークホルダー追加</button>
+    <a class="btn-header" href="/" title="文献管理へ戻る">📚 文献管理</a>
+  </div>
+  <div class="hrow toolbar">
+    <div class="filters" id="han-filters">
+      <button class="filter-btn active" data-han="all">すべて</button>
+      <button class="filter-btn" data-han="A">A班</button>
+      <button class="filter-btn" data-han="B">B班</button>
+      <button class="filter-btn" data-han="C">C班</button>
+      <button class="filter-btn" data-han="D">D班</button>
+    </div>
+    <div class="filters" id="region-filters">
+      <button class="filter-btn active" data-region="all">全地域</button>
+      <button class="filter-btn" data-region="domestic">国内</button>
+      <button class="filter-btn" data-region="philippines">🇵🇭 フィリピン</button>
+    </div>
+    <div class="view-toggle" id="view-toggle">
+      <button data-view="list">☰ 一覧</button>
+      <button data-view="schedule">📅 スケジュール</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div id="week-bar"></div>
+  <div id="content"></div>
+</main>
+
+<!-- ステークホルダー詳細 / 新規作成モーダル -->
+<div class="modal-overlay" id="sh-modal" hidden>
+  <div class="modal modal-detail" id="sh-modal-box"></div>
+</div>
+
+<div id="toast"></div>
+
+<script src="/static/appt.js" defer></script>
+</body>
+</html>
