@@ -29,6 +29,12 @@ class ApiKeyError(Exception):
 
 def error_message(e: Exception) -> str:
     """google-genaiのAPIErrorは巨大なJSONを含むので要点だけ取り出す"""
+    if getattr(e, "code", None) == 429:
+        if is_quota_exhausted(e):
+            return ("Gemini無料枠の1日の上限（モデルごとに1日20回）に達しました。"
+                    "日付が変わる（太平洋時間の深夜）まで待つか、Google AI StudioでBillingを"
+                    "有効にすると上限が大幅に上がります。")
+        return "Gemini APIのレート制限に達しました。少し時間をおいて再試行してください。"
     msg = getattr(e, "message", None)
     code = getattr(e, "code", None)
     if msg:
@@ -56,13 +62,55 @@ async def test_api_key(key: str):
 _RETRYABLE_CODES = (429, 503)  # レート制限・一時的な高負荷
 
 
+def _quota_retry_delay(e: Exception):
+    """429応答のRetryInfo.retryDelay（例: "6s"）を秒数で返す。無ければNone"""
+    details = getattr(e, "details", None)
+    try:
+        for item in details["error"]["details"]:
+            if item.get("@type", "").endswith("RetryInfo"):
+                return float(item["retryDelay"].rstrip("s"))
+    except (TypeError, KeyError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def is_quota_exhausted(e: Exception) -> bool:
+    """無料枠の日次上限超過（1日20回など）かどうか。時間を置いても数十秒では解消しない"""
+    details = getattr(e, "details", None)
+    try:
+        for item in details["error"]["details"]:
+            if item.get("@type", "").endswith("QuotaFailure"):
+                for v in item.get("violations", []):
+                    if "PerDay" in v.get("quotaId", ""):
+                        return True
+    except (TypeError, KeyError, AttributeError):
+        pass
+    return False
+
+
 async def _with_retry(coro_fn, attempts=3):
-    """Gemini APIの一時エラー(429/503)を指数バックオフでリトライ"""
+    """Gemini APIの一時エラーをリトライ。
+
+    429はGoogleのRetryInfo.retryDelayに従って待つ（日次上限超過なら1回だけ待って
+    それでも復帰しなければ諦める＝無駄に日次枠をさらに消費しない）。
+    503（一時的な過負荷）は指数バックオフ。
+    """
     for i in range(attempts):
         try:
             return await coro_fn()
         except Exception as e:
-            if getattr(e, "code", None) in _RETRYABLE_CODES and i < attempts - 1:
+            code = getattr(e, "code", None)
+            if code == 429 and i < attempts - 1:
+                # 日次上限超過は実測で数十秒待っても回復しない（Googleのretryルヘッダは
+                # このケースでは当てにならない）ので即座に諦め、日次枠をこれ以上消費しない
+                if is_quota_exhausted(e):
+                    raise
+                delay = _quota_retry_delay(e)
+                if delay is None or delay > 90:
+                    raise
+                await asyncio.sleep(delay + 1)
+                continue
+            if code == 503 and i < attempts - 1:
                 await asyncio.sleep(3 * (i + 1) ** 2)  # 3s, 12s
                 continue
             raise
@@ -120,6 +168,9 @@ async def extract_meta(key: str, text: str) -> dict:
     """メタデータ＋theme_oneword＋simple_summary＋language を1コールで取得
 
     flash-liteが高負荷(503)で落ち続ける場合はflashにフォールバック。
+    ただし429（無料枠の割当超過）はモデルごとに別枠なので、flash-liteの429で
+    flashに逃がすと2つ目の枠まで消費してしまう。日次上限超過(429)はフォールバックせず
+    そのままエラーを返す。
     """
     async def _call(model):
         return await _with_retry(lambda: _client(key).aio.models.generate_content(
@@ -131,7 +182,7 @@ async def extract_meta(key: str, text: str) -> dict:
     try:
         res = await _call(MODEL_META)
     except Exception as e:
-        if getattr(e, "code", None) not in _RETRYABLE_CODES:
+        if getattr(e, "code", None) != 503:
             raise
         res = await _call(MODEL_ANALYSIS)
     data = json.loads(_strip_fence(res.text))
