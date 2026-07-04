@@ -101,7 +101,6 @@ function renderAll() {
     ? `🗑 ゴミ箱 ${trashPapers.length}件`
     : `${papers.length}本` + (list.length !== papers.length ? `（表示 ${list.length}）` : '');
 
-  document.getElementById('drop-zone').style.display = trashMode ? 'none' : '';
   document.getElementById('btn-trash').classList.toggle('active', trashMode);
   updateUploadGate();
 
@@ -532,25 +531,17 @@ async function uploadStream(formData, label) {
 }
 
 function updateUploadHint() {
-  const hintEl = document.getElementById('upload-hint');
-  if (currentHan === 'all') {
-    hintEl.textContent = '上で班（A〜D）を選択するとアップロードできます';
-    return;
-  }
   const isPdf = document.querySelector('.utab.active')?.dataset.mode !== 'url';
-  hintEl.textContent = isPdf
+  document.getElementById('upload-hint').textContent = isPdf
     ? 'PDFはこの枠にドラッグ＆ドロップでもOK。追加先は上で選択中の班'
     : 'arXiv・DOIは書誌情報を直接取得。ニュース・ブログ等は自動判別して簡易解析';
 }
 
 function updateUploadGate() {
-  const blocked = currentHan === 'all';
-  document.getElementById('btn-pick').disabled = blocked;
-  document.getElementById('pdf-input').disabled = blocked;
-  document.getElementById('url-input').disabled = blocked;
-  document.getElementById('btn-url').disabled = blocked;
-  document.getElementById('drop-zone').classList.toggle('gate-disabled', blocked);
-  updateUploadHint();
+  // 「すべて」選択中とゴミ箱表示中はアップロード欄ごと非表示（誤投入防止）
+  const hidden = trashMode || currentHan === 'all';
+  document.getElementById('drop-zone').style.display = hidden ? 'none' : '';
+  if (!hidden) updateUploadHint();
 }
 
 function requireUploadHan() {

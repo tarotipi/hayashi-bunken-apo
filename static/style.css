@@ -60,9 +60,6 @@ main { max-width: 1080px; margin: 0 auto; padding: 18px 16px; }
 .btn-upload { padding: 8px 20px; background: var(--accent); color: #fff; border: none;
   border-radius: 8px; font-size: 14px; cursor: pointer; }
 .btn-upload:hover { background: #2563eb; }
-.btn-upload:disabled { background: #cbd5e1; cursor: not-allowed; }
-.upload-box.gate-disabled { opacity: .55; }
-.upload-box.gate-disabled #url-input { pointer-events: none; }
 .upload-hint { font-size: 11.5px; color: #94a3b8; margin-top: 8px; }
 .upload-status { font-size: 13px; color: var(--muted); min-height: 18px; margin-top: 4px; }
 .upload-status.err { color: #ef4444; }
