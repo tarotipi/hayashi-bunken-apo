@@ -18,12 +18,15 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import appt_db
 import citations
 import db
 import gemini
 import sources
+from appointments import router as appointments_router
 
 INDEX_HTML = Path(__file__).parent / "templates" / "index.html"
+# アポ管理のフロントは段階2で追加（templates/appointments.html）。段階1はAPIのみ。
 
 
 def _added_date(paper) -> datetime.date:
@@ -54,12 +57,14 @@ def _regenerate_citations():
 async def lifespan(app: FastAPI):
     db.init()
     _regenerate_citations()
+    appt_db.init()
     yield
 
 
 app = FastAPI(title="paper-manager", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 app.mount("/thumbs", StaticFiles(directory=db.THUMBS_DIR), name="thumbs")
+app.include_router(appointments_router)
 
 
 def _store_pdf(pid: str, pdf_bytes: bytes):
