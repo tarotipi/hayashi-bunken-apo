@@ -30,11 +30,13 @@ class ApiKeyError(Exception):
 def error_message(e: Exception) -> str:
     """google-genaiのAPIErrorは巨大なJSONを含むので要点だけ取り出す"""
     if getattr(e, "code", None) == 429:
+        raw_msg = getattr(e, "message", "") or ""
+        if "prepayment credits are depleted" in raw_msg:
+            return ("Google Cloudのプリペイド残高が0円になっています。"
+                    "AI Studio（https://ai.studio/projects）で請求先の残高をチャージしてください。")
         if is_quota_exhausted(e):
-            return ("Gemini無料枠の1日の上限（モデルごとに1日20回）に達しました。"
-                    "日付が変わる（太平洋時間の深夜）まで待つか、Google AI StudioでBillingを"
-                    "有効にすると上限が大幅に上がります。")
-        return "Gemini APIのレート制限に達しました。少し時間をおいて再試行してください。"
+            return "本日のアップロード上限に達しました。しばらく時間をおくか、明日また試してください。"
+        return "アクセスが集中しています。少し時間をおいて再試行してください。"
     msg = getattr(e, "message", None)
     code = getattr(e, "code", None)
     if msg:
@@ -146,6 +148,7 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
   },
   "theme_oneword": "この文書のテーマを一言で（日本語）",
   "simple_summary": "小学生でもわかる200文字以内の日本語要約",
+  "key_facts": ["文書の要点を箇条書きで3〜6個、日本語"],
   "display_tags": ["この文書に特有のワード2つ（固有の手法名・地名・概念など、一般語は避ける）"],
   "emoji": "この文書を最もよく表す絵文字1文字",
   "doc_kind": "paper|news|blog|corporate|other",
@@ -155,6 +158,8 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
 
 不明な項目は null。
 doc_kind: 学術論文・学術書はpaper、報道記事はnews、個人・技術ブログはblog、企業サイト・製品ページはcorporate、その他はother。
+key_facts: 全ての文書種別で必須。背景事実・主張（アーギュメント）・研究や記事の意義・根拠・分析手法・分析結果のうち、この文書に当てはまるものを端的に箇条書きで。
+各項目の長さは内容に応じて自由（一言で済むものは短く、説明が要るものは長く。全項目を同じ長さに揃えない）。
 key_points: doc_kindがpaper以外の場合は【必須】。この文書の要点を3〜5個、それぞれ50字以内の日本語で書く。paperの場合のみ null。
 authorsの形式：英語文献は第1著者のみ "Last, F. M."、2人目以降は "F. M. Last"。
 日本語文献は全員フルネームを「姓 名」（例: "山田 太郎"、姓と名の間に半角スペース）。

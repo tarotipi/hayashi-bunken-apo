@@ -112,7 +112,8 @@ def new_paper(han: str, meta: Optional[dict] = None, analysis: Optional[dict] = 
 def _stage1_analysis(result: dict) -> dict:
     """extract_metaの結果からanalysis部分を取り出す（テーマ一言・要約・種別・絵文字など）"""
     return {k: result.get(k)
-            for k in ("theme_oneword", "simple_summary", "language", "doc_kind", "emoji", "key_points")
+            for k in ("theme_oneword", "simple_summary", "key_facts", "language",
+                      "doc_kind", "emoji", "key_points")
             if result.get(k)}
 
 

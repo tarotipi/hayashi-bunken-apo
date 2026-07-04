@@ -290,6 +290,10 @@ function memoView(p) {
   } else if (p.status === 'processing' || !p._full) {
     html += `<div class="skel"></div><div class="skel" style="width:80%"></div>`;
   }
+  if (Array.isArray(a.key_facts) && a.key_facts.length) {
+    html += `<div class="section-body">` +
+      a.key_facts.map(f => `・${escapeHtml(f)}`).join('\n') + `</div>`;
+  }
   html += MEMO_FIELDS.map(([field, label]) => {
     const val = field === 'memo' ? (p.memo || '') : ((p.notes || {})[field] || '');
     return `
@@ -475,6 +479,7 @@ function handleSSE(block) {
       } else {
         p.status = 'error';
         p._error = d.error;
+        showToast(`❌ ${d.error}`);
       }
       break;
   }
