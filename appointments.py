@@ -149,3 +149,42 @@ def patch_task(tid: str, body: TaskPatch):
 def remove_task(tid: str):
     db.delete_task(tid)
     return {"ok": True}
+
+
+# ══ 班の共有リンク（文献管理・アポ管理の両ページから使う） ═══════════════
+links_router = APIRouter(prefix="/api/links")
+
+
+class LinkIn(BaseModel):
+    han: str = ""
+    label: str
+    url: str
+
+
+class LinkPatch(BaseModel):
+    han: Optional[str] = None
+    label: Optional[str] = None
+    url: Optional[str] = None
+
+
+@links_router.get("")
+def list_links():
+    return db.list_links()
+
+
+@links_router.post("")
+def create_link(body: LinkIn):
+    db.insert_link(body.han, body.label, body.url)
+    return db.list_links()
+
+
+@links_router.patch("/{lid}")
+def patch_link(lid: str, body: LinkPatch):
+    db.update_link(lid, **body.model_dump())
+    return db.list_links()
+
+
+@links_router.delete("/{lid}")
+def remove_link(lid: str):
+    db.delete_link(lid)
+    return db.list_links()
