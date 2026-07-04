@@ -280,4 +280,7 @@ main { max-width: 1080px; margin: 0 auto; padding: 18px 16px; }
 @media (max-width: 640px) {
   .view-gallery { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .row-sub { white-space: normal; }
+  /* 狭幅ではツールバーの各グループを縦に積む（横並びだと表示切替トグルが
+     画面端で欠けるため）。縦の区切りでグループの独立性はむしろ明確になる */
+  .toolbar { flex-direction: column; align-items: flex-start; gap: 8px; }
 }

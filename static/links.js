@@ -151,4 +151,7 @@
   });
 
   document.getElementById('btn-links')?.addEventListener('click', open);
+
+  // ?links=1 で直接開く（共有リンク一覧へのディープリンク）
+  if (new URLSearchParams(location.search).get('links') === '1') open();
 })();
