@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS papers (
   reference  TEXT DEFAULT '',
   memo       TEXT DEFAULT '',
   notes      TEXT NOT NULL DEFAULT '{}',
+  tags       TEXT NOT NULL DEFAULT '[]',
   status     TEXT DEFAULT 'done',
   has_pdf    INTEGER NOT NULL DEFAULT 0,
   deleted_at TEXT,
@@ -44,6 +45,7 @@ _MIGRATIONS = {
     "notes":      "ALTER TABLE papers ADD COLUMN notes TEXT NOT NULL DEFAULT '{}'",
     "has_pdf":    "ALTER TABLE papers ADD COLUMN has_pdf INTEGER NOT NULL DEFAULT 0",
     "deleted_at": "ALTER TABLE papers ADD COLUMN deleted_at TEXT",
+    "tags":       "ALTER TABLE papers ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
 }
 
 
@@ -97,6 +99,7 @@ def _to_dict(row):
         "reference":  row["reference"],
         "memo":       row["memo"],
         "notes":      json.loads(row["notes"] or "{}"),
+        "tags":       json.loads(row["tags"] or "[]"),
         "status":     row["status"],
         "has_pdf":    bool(row["has_pdf"]),
         "deleted_at": row["deleted_at"],
@@ -120,12 +123,13 @@ def get_paper(pid):
 def insert_paper(p):
     with _connect() as con:
         con.execute(
-            "INSERT INTO papers (id, han, meta, analysis, intext, reference, memo, notes, status, has_pdf, added_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO papers (id, han, meta, analysis, intext, reference, memo, notes, tags, status, has_pdf, added_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (p["id"], p["han"], json.dumps(p["meta"], ensure_ascii=False),
              json.dumps(p.get("analysis") or {}, ensure_ascii=False),
              p["intext"], p["reference"], p.get("memo", ""),
              json.dumps(p.get("notes") or {}, ensure_ascii=False),
+             json.dumps(p.get("tags") or [], ensure_ascii=False),
              p.get("status", "done"), int(p.get("has_pdf", False)), p["added_at"]),
         )
 

@@ -76,7 +76,7 @@ def _strip_fence(raw: str) -> str:
 
 
 # ── 1段目：メタデータ + テーマ一言 + 超簡単要約 ─────────────────────────
-_META_PROMPT = '''以下の論文テキストを読み、JSONのみを返してください。
+_META_PROMPT = '''以下の文書テキストを読み、JSONのみを返してください。
 他のテキスト・マークダウンコードブロックは不要です。
 
 形式:
@@ -94,19 +94,25 @@ _META_PROMPT = '''以下の論文テキストを読み、JSONのみを返して�
     "source_type": "journal|book|chapter|webpage",
     "publisher": "出版社（本の場合）",
     "url": "https://... (webpageの場合)",
-    "summary_ja": "2〜3文の日本語要約（具体的に）"
+    "summary_ja": "1〜2文の日本語要約（具体的に）"
   },
-  "theme_oneword": "この論文のテーマを一言で（日本語）",
-  "simple_summary": "小学生でもわかる500文字以内の日本語要約",
+  "theme_oneword": "この文書のテーマを一言で（日本語）",
+  "simple_summary": "小学生でもわかる200文字以内の日本語要約",
+  "display_tags": ["この文書に特有のワード2つ（固有の手法名・地名・概念など、一般語は避ける）"],
+  "emoji": "この文書を最もよく表す絵文字1文字",
+  "doc_kind": "paper|news|blog|corporate|other",
+  "key_points": ["要点1", "要点2", "要点3"],
   "language": "ja|en"
 }
 
 不明な項目は null。
-authorsの形式：英語論文は第1著者のみ "Last, F. M."、2人目以降は "F. M. Last"。
-日本語論文は全員フルネームを「姓 名」（例: "山田 太郎"、姓と名の間に半角スペース）。
-languageは論文本文の言語。
+doc_kind: 学術論文・学術書はpaper、報道記事はnews、個人・技術ブログはblog、企業サイト・製品ページはcorporate、その他はother。
+key_points: doc_kindがpaper以外の場合は【必須】。この文書の要点を3〜5個、それぞれ50字以内の日本語で書く。paperの場合のみ null。
+authorsの形式：英語文献は第1著者のみ "Last, F. M."、2人目以降は "F. M. Last"。
+日本語文献は全員フルネームを「姓 名」（例: "山田 太郎"、姓と名の間に半角スペース）。
+languageは本文の言語。
 
-論文テキスト:
+文書テキスト:
 '''
 
 
@@ -153,7 +159,7 @@ _SECTIONS_PROMPT = '''以下の論文を深く分析し、JSON Lines形式で出
 1行に1つのJSONオブジェクト、合計8行。コードブロック・前置き・後置きは一切禁止。
 必ず以下の順序で、1セクション書き終えるごとに改行してください。すべて日本語で記述。
 
-{"section": "keywords", "content": [{"word": "重要キーワード", "proposer": "提唱者", "year": "提唱年", "context": "この論文での使われ方"}]}
+{"section": "keywords", "content": [{"word": "重要キーワード（英語文献の場合は本文で実際に使用されている用語を原語のまま）", "proposer": "提唱者", "year": "提唱年", "context": "この論文での使われ方"}]}
 {"section": "abstract_analysis", "content": "アーギュメント・リサーチクエスチョン・背景・方法論・学術的位置づけを一つなぎの文章で"}
 {"section": "argument_structure", "content": "論文の主張構造を なぜ→なぜ の矢印で可視化したテキスト"}
 {"section": "paragraph_by_paragraph", "content": [{"page_range": "pp.1-3", "thesis": "この部分の主張", "figures": "対応する図表", "rationale": "根拠"}]}

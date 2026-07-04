@@ -48,17 +48,20 @@
       <button class="utab" data-mode="url">🔗 URL</button>
     </div>
     <div class="upload-row">
-      <button class="han-chip" id="han-chip" title="クリックで追加先の班を変更">追加先: A班</button>
+      <div class="view-toggle" id="mode-toggle" title="解析モード">
+        <button data-analysis-mode="full" title="9セクションのフル解析">🔍 フル</button>
+        <button data-analysis-mode="light" title="メタデータ+要約のみ（トークン節約）">⚡ ライト</button>
+      </div>
       <span id="pane-pdf">
         <button class="btn-upload" id="btn-pick">📄 PDFを選ぶ</button>
         <input type="file" id="pdf-input" accept=".pdf" multiple hidden>
       </span>
       <span id="pane-url" hidden>
-        <input type="url" id="url-input" placeholder="https://arxiv.org/abs/... / DOI / 論文ページURL">
+        <input type="url" id="url-input" placeholder="https://arxiv.org/abs/... / DOI / 記事URL">
         <button class="btn-upload" id="btn-url">追加</button>
       </span>
     </div>
-    <p class="upload-hint" id="upload-hint">PDFはこの枠にドラッグ＆ドロップでもOK（追加先は上の班フィルターに連動）</p>
+    <p class="upload-hint" id="upload-hint">PDFはこの枠にドラッグ＆ドロップでもOK。追加先は上で選択中の班</p>
     <div class="upload-status" id="upload-status"></div>
   </div>
 
@@ -71,12 +74,11 @@
   <div class="modal modal-detail">
     <div id="detail-head"></div>
     <div class="card-tabs" id="detail-tabs">
-      <button class="ctab" data-tab="summary">サマリー</button>
+      <button class="ctab" data-tab="memo">メモ</button>
       <button class="ctab" data-tab="full">フル</button>
       <button class="ctab" data-tab="cite">引用</button>
     </div>
     <div id="detail-body"></div>
-    <div id="detail-memos"></div>
   </div>
 </div>
 

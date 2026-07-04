@@ -1,19 +1,21 @@
 'use strict';
 
 /* ══ 状態 ═══════════════════════════════════════════════════════════ */
-let papers = [];        // 通常一覧（軽量: analysisはtheme_oneword/languageのみ。詳細取得で拡充）
+let papers = [];        // 通常一覧（軽量。詳細を開くとフルに拡充）
 let trashPapers = [];   // ゴミ箱一覧
 let trashMode = false;
 let currentHan = 'all';
 let searchQuery = '';
 let sortKey = localStorage.getItem('sort_key') || 'added_desc';
 let viewMode = localStorage.getItem('view_mode') || 'list';
-let hanOverride = localStorage.getItem('last_han') || 'A';  // アップロード先の班
-let detailId = null;    // 開いている詳細モーダルの論文id
+let analysisMode = localStorage.getItem('analysis_mode') || 'full';  // full | light
+let detailId = null;
+let metaEditing = false;  // 詳細のメタデータ編集モード
 
 const cardsEl  = document.getElementById('cards');
 const statusEl = document.getElementById('upload-status');
 const HANS = ['A', 'B', 'C', 'D'];
+const KIND_LABELS = { news: '📰 ニュース記事', blog: '✍️ ブログ', corporate: '🏢 企業・団体サイト', other: '🌐 Webページ' };
 
 /* ══ ユーティリティ ═════════════════════════════════════════════════ */
 function escapeHtml(s) {
@@ -66,6 +68,7 @@ async function fetchFull(id) {
 }
 
 /* ══ フィルター・ソート ═════════════════════════════════════════════ */
+const firstAuthor = p => ((p.meta.authors || [])[0] || 'zzz').toLowerCase();
 const SORTS = {
   added_desc: (a, b) => (b.added_at || '').localeCompare(a.added_at || ''),
   added_asc:  (a, b) => (a.added_at || '').localeCompare(b.added_at || ''),
@@ -74,7 +77,6 @@ const SORTS = {
   author_asc: (a, b) => firstAuthor(a).localeCompare(firstAuthor(b)),
   title_asc:  (a, b) => (a.meta.title || '').toLowerCase().localeCompare((b.meta.title || '').toLowerCase()),
 };
-const firstAuthor = p => ((p.meta.authors || [])[0] || 'zzz').toLowerCase();
 
 function visiblePapers() {
   const src = trashMode ? trashPapers : papers;
@@ -84,8 +86,8 @@ function visiblePapers() {
     if (!q) return true;
     const m = p.meta || {}, a = p.analysis || {};
     const hay = [m.title, (m.authors || []).join(' '), (m.keywords || []).join(' '),
-                 a.theme_oneword, p.memo, Object.values(p.notes || {}).join(' ')]
-      .join(' ').toLowerCase();
+                 a.theme_oneword, (p.tags || []).join(' '), p.memo,
+                 Object.values(p.notes || {}).join(' ')].join(' ').toLowerCase();
     return hay.includes(q);
   });
   return list.sort(SORTS[sortKey] || SORTS.added_desc);
@@ -122,12 +124,21 @@ function thumbHTML(p, cls) {
   if (p.has_pdf) {
     return `<img class="${cls}" src="/thumbs/${p.id}.png" loading="lazy" alt="" data-open="${p.id}">`;
   }
-  const label = (p.analysis || {}).theme_oneword || (p.meta.title || '📄').slice(0, 12);
-  return `<div class="${cls} ph han-bg-${escapeHtml(p.han)}" data-open="${p.id}">${escapeHtml(label)}</div>`;
+  const a = p.analysis || {};
+  const sub = a.theme_oneword || (p.meta.title || '').slice(0, 12);
+  if (a.emoji) {
+    return `<div class="${cls} ph han-bg-${escapeHtml(p.han)}" data-open="${p.id}">
+      <span class="ph-emoji">${escapeHtml(a.emoji)}</span><span class="ph-sub">${escapeHtml(sub)}</span></div>`;
+  }
+  return `<div class="${cls} ph han-bg-${escapeHtml(p.han)}" data-open="${p.id}">${escapeHtml(sub || '📄')}</div>`;
+}
+
+function tagChips(p) {
+  return (p.tags || []).slice(0, 2).map(t => `<span class="tag-chip">${hl(t)}</span>`).join('');
 }
 
 function statusChip(p) {
-  if (p.status === 'processing') return '<span class="processing-chip">解析中</span>';
+  if (p._analyzing || p.status === 'processing') return '<span class="processing-chip">解析中</span>';
   if (p.status === 'error') return '<span class="error-chip" title="解析に失敗しました">❌</span>';
   return '';
 }
@@ -153,7 +164,7 @@ function rowHTML(p) {
   ${thumbHTML(p, 'row-thumb')}
   <div class="row-main">
     <div class="row-title" data-open="${p.id}">${m.title ? hl(m.title) : (p.status === 'processing' ? '解析中...' : 'タイトル不明')}</div>
-    <div class="row-sub">${hl(sub)}</div>
+    <div class="row-sub">${tagChips(p)}${hl(sub)}</div>
   </div>
   <span class="han-badge han-${escapeHtml(p.han)}">${escapeHtml(p.han || '?')}</span>
   ${statusChip(p)}
@@ -162,7 +173,7 @@ function rowHTML(p) {
 }
 
 function tileHTML(p) {
-  const m = p.meta || {}, a = p.analysis || {};
+  const m = p.meta || {};
   return `
 <div class="tile ${p.status === 'error' ? 'error' : ''}" id="item-${p.id}">
   ${thumbHTML(p, 'tile-thumb')}
@@ -173,7 +184,7 @@ function tileHTML(p) {
       ${statusChip(p)}
     </div>
     <div class="tile-title" data-open="${p.id}">${m.title ? hl(m.title) : (p.status === 'processing' ? '解析中...' : 'タイトル不明')}</div>
-    ${a.theme_oneword ? `<span class="theme-chip">${hl(a.theme_oneword)}</span>` : ''}
+    ${(p.tags || []).length ? `<div>${tagChips(p)}</div>` : ''}
     <div class="tile-actions">${actionsHTML(p)}</div>
   </div>
 </div>`;
@@ -189,21 +200,26 @@ const SECTION_DEFS = [
   ['highlights',             'ハイライト（発見・意外な点）'],
   ['critical_evaluation',    '批判的検討（限界・反論）'],
 ];
-const currentTab = () => localStorage.getItem('card_view') || 'summary';
+function currentTab() {
+  const t = localStorage.getItem('card_view') || 'memo';
+  return t === 'summary' ? 'memo' : t;  // 旧値の読み替え
+}
 
 async function openDetail(id) {
   detailId = id;
+  metaEditing = false;
   const modal = document.getElementById('detail-modal');
   modal.hidden = false;
-  renderDetail();  // 手元のデータで即表示
+  renderDetail();
   const p = findPaper(id);
   if (p && !p._full && p.status !== 'processing') {
-    try { await fetchFull(id); renderDetail(); }
+    try { await fetchFull(id); if (detailId === id) renderDetail(); }
     catch (e) { showToast(`❌ ${e.message}`); }
   }
 }
 function closeDetail() {
   detailId = null;
+  metaEditing = false;
   document.getElementById('detail-modal').hidden = true;
 }
 
@@ -213,20 +229,20 @@ function renderDetail() {
   renderDetailHead(p);
   renderDetailTabs();
   renderDetailBody(p);
-  renderDetailMemos(p);
 }
 
 function renderDetailHead(p) {
   const m = p.meta || {};
   const authors = (m.authors || []).join(', ');
   const sub = [authors, m.journal, m.year ? `(${m.year})` : ''].filter(Boolean).join(' · ');
+  const tags = (p.tags || []).map(t => `<span class="tag-chip">${escapeHtml(t)}</span>`).join('');
   document.getElementById('detail-head').innerHTML = `
     <div class="detail-toprow">
       <select class="han-select-sm" id="detail-han">
         ${HANS.map(h => `<option value="${h}" ${p.han === h ? 'selected' : ''}>${h}班</option>`).join('')}
       </select>
       ${statusChip(p)}
-      ${p.has_pdf ? `<a class="btn-pdf" href="/api/papers/${p.id}/pdf">⬇ 元PDF</a>` : ''}
+      ${p.has_pdf ? `<a class="btn-pdf" href="/api/papers/${p.id}/pdf" target="_blank" rel="noopener">📖 PDFを開く</a>` : ''}
       ${trashMode
         ? `<button class="btn-icon" data-action="restore" data-id="${p.id}">♻️ 復元</button>`
         : `<button class="btn-icon danger" data-action="trash" data-id="${p.id}">🗑 ゴミ箱へ</button>`}
@@ -234,6 +250,9 @@ function renderDetailHead(p) {
     </div>
     <div class="detail-title">${escapeHtml(m.title || 'タイトル不明')}</div>
     <div class="detail-sub">${escapeHtml(sub)}</div>
+    <div style="margin-top:6px" id="detail-tags">
+      ${tags}<button class="btn-mini" data-action="edit-tags" data-id="${p.id}" title="タグを編集">✏️</button>
+    </div>
     ${p._error ? `<div class="error-banner">❌ ${escapeHtml(p._error)}</div>` : ''}`;
 }
 
@@ -242,37 +261,75 @@ function renderDetailTabs() {
     b.classList.toggle('active', b.dataset.tab === currentTab()));
 }
 
-function renderDetailBody(p) {
+function renderDetailBody(p, force = false) {
+  // メモ入力中のSSE再描画で入力を失わないようにガード
+  const active = document.activeElement;
+  if (!force && active && active.classList.contains('memo')) return;
   const tab = currentTab();
   const body = document.getElementById('detail-body');
-  body.innerHTML = tab === 'summary' ? summaryView(p) : tab === 'full' ? fullView(p) : citeView(p);
+  body.innerHTML = tab === 'memo' ? memoView(p) : tab === 'full' ? fullView(p) : citeView(p);
 }
 
-function summaryView(p) {
+/* メモタブ：テーマ＋短い要約＋メモ3枠 */
+const MEMO_FIELDS = [
+  ['memo',     'fact'],
+  ['question', 'why'],
+  ['relation', 'conceptualization'],
+];
+
+function memoView(p) {
   const m = p.meta || {}, a = p.analysis || {};
-  if (p.status === 'processing' && !a.simple_summary && !m.summary_ja) {
-    return `<div class="skel" style="width:30%"></div><div class="skel"></div><div class="skel" style="width:85%"></div>`;
+  let html = '';
+  if (a.theme_oneword) html += `<span class="theme-chip">${escapeHtml(a.theme_oneword)}</span>`;
+  const summary = a.simple_summary || m.summary_ja;
+  if (summary) {
+    html += `<div class="summary">${escapeHtml(summary)}</div>
+      <div style="margin:8px 0 4px">
+        <button class="btn-icon" data-action="copy-summary" data-id="${p.id}">📋 要約をコピー</button>
+      </div>`;
+  } else if (p.status === 'processing' || !p._full) {
+    html += `<div class="skel"></div><div class="skel" style="width:80%"></div>`;
   }
-  if (!p._full && !a.simple_summary && p.status !== 'processing') {
-    return `<div class="skel"></div><div class="skel" style="width:80%"></div>`;
-  }
-  const summary = a.simple_summary || m.summary_ja || '要約なし';
-  return `
-    ${a.theme_oneword ? `<span class="theme-chip">${escapeHtml(a.theme_oneword)}</span>` : ''}
-    <div class="summary">${escapeHtml(summary)}</div>
-    <div style="margin-top:8px">
-      <button class="btn-icon" data-action="copy-summary" data-id="${p.id}">📋 要約をコピー</button>
-    </div>`;
+  html += MEMO_FIELDS.map(([field, label]) => {
+    const val = field === 'memo' ? (p.memo || '') : ((p.notes || {})[field] || '');
+    return `
+      <div class="memo-label">${label}</div>
+      <textarea class="memo" data-field="${field}" data-id="${p.id}">${escapeHtml(val)}</textarea>`;
+  }).join('');
+  html += `<div class="memo-hint">自動保存（Ctrl+Enterで即時保存）</div>`;
+  return html;
 }
 
+/* フルタブ：メタデータ（編集可）＋ 論文=9セクション / 非論文=要点 */
 const UNKNOWN = '<span class="unknown">不明</span>';
 const dd = v => v ? escapeHtml(String(v)) : UNKNOWN;
 
-function fullView(p) {
-  const m = p.meta || {}, a = p.analysis || {};
-  let html = '';
+const META_EDIT_FIELDS = [
+  ['title', 'タイトル'], ['authors', '著者（カンマ区切り）'], ['year', '出版年'],
+  ['journal', '誌名'], ['publisher', '出版社'], ['volume', '巻'], ['issue', '号'],
+  ['pages', 'ページ'], ['doi', 'DOI'], ['url', 'URL'],
+];
 
-  // 0. メタデータ（欠落項目は「不明」と明記）
+function metaBlock(p) {
+  const m = p.meta || {}, a = p.analysis || {};
+  if (metaEditing) {
+    return `<div class="section-block"><h4>メタデータを編集</h4>
+      <div class="meta-form">` +
+      META_EDIT_FIELDS.map(([k, label]) => {
+        const val = k === 'authors' ? (m.authors || []).join(', ') : (m[k] || '');
+        return `<label>${label}</label><input data-meta-key="${k}" value="${escapeHtml(val)}">`;
+      }).join('') +
+      `<label>種別</label>
+       <select data-meta-key="source_type">
+         ${['journal', 'book', 'chapter', 'conference', 'webpage'].map(t =>
+           `<option value="${t}" ${m.source_type === t ? 'selected' : ''}>${t}</option>`).join('')}
+       </select>
+       <div class="meta-form-actions">
+         <button class="btn-primary" data-action="meta-save" data-id="${p.id}">保存</button>
+         <button class="btn-plain" data-action="meta-cancel">キャンセル</button>
+       </div>
+      </div></div>`;
+  }
   const rows = [
     ['著者', (m.authors || []).join(', ')],
     ['出版年', m.year], ['誌名', m.journal], ['出版社', m.publisher],
@@ -280,11 +337,29 @@ function fullView(p) {
     ['ページ', m.pages], ['DOI', m.doi], ['種別', m.source_type], ['言語', a.language],
     ['URL', m.url ? `<a href="${escapeHtml(m.url)}" target="_blank" rel="noopener">${escapeHtml(m.url)}</a>` : null],
   ];
-  html += `<div class="section-block"><h4>メタデータ</h4><dl class="meta-table">` +
+  return `<div class="section-block">
+    <h4>メタデータ <button class="btn-mini" data-action="meta-edit" title="不明の項目も手動で補完できます">✏️ 編集</button></h4>
+    <dl class="meta-table">` +
     rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === 'URL' && v ? v : dd(v)}</dd>`).join('') +
     `</dl></div>`;
+}
 
-  // 1. キーワード
+function fullView(p) {
+  const m = p.meta || {}, a = p.analysis || {};
+  const kind = a.doc_kind || 'paper';
+  let html = metaBlock(p);
+
+  // 非論文（ニュース・ブログ等）: 要点の簡易表示
+  if (kind !== 'paper') {
+    html += `<span class="kind-chip">${KIND_LABELS[kind] || KIND_LABELS.other}のため簡易表示</span>`;
+    if (Array.isArray(a.key_points) && a.key_points.length) {
+      html += `<div class="section-block"><h4>要点</h4><div class="section-body">` +
+        a.key_points.map(k => `・${escapeHtml(k)}`).join('\n') + `</div></div>`;
+    }
+    return html;
+  }
+
+  // キーワード
   const kws = (a.keywords && a.keywords.length) ? a.keywords : (m.keywords || []);
   if (kws.length) {
     html += `<div class="section-block"><h4>キーワード</h4><div>` +
@@ -294,7 +369,7 @@ function fullView(p) {
       ).join('') + `</div></div>`;
   }
 
-  // 2〜8. 分析セクション
+  // 分析セクション
   let hasAnalysis = false;
   for (const [key, label] of SECTION_DEFS) {
     const v = a[key];
@@ -313,11 +388,16 @@ function fullView(p) {
   }
 
   if (!hasAnalysis) {
-    html += p.status === 'processing'
-      ? `<div class="skel"></div><div class="skel" style="width:80%"></div><div class="skel" style="width:90%"></div>`
-      : !p._full
-        ? `<div class="skel"></div><div class="skel" style="width:80%"></div>`
-        : `<div class="empty-analysis">9セクション分析はまだありません（旧データ）。PDFを再アップロードすると生成されます。</div>`;
+    if (p._analyzing || p.status === 'processing') {
+      html += `<div class="skel"></div><div class="skel" style="width:80%"></div><div class="skel" style="width:90%"></div>`;
+    } else if (!p._full) {
+      html += `<div class="skel"></div><div class="skel" style="width:80%"></div>`;
+    } else if (p.has_pdf || m.url) {
+      html += `<div class="empty-analysis">9セクション分析はまだありません。<br><br>
+        <button class="btn-primary" data-action="analyze" data-id="${p.id}">🔍 フル解析を実行</button></div>`;
+    } else {
+      html += `<div class="empty-analysis">9セクション分析はありません（解析元のPDF・URLが未保存の旧データ）。</div>`;
+    }
   }
   return html;
 }
@@ -332,48 +412,8 @@ function citeView(p) {
       <button class="btn-icon" data-action="copy-ref" data-id="${p.id}">📋</button></div>`;
 }
 
-const MEMO_FIELDS = [
-  ['memo',     '💡 気づき'],
-  ['question', '❓ 疑問・ツッコミ'],
-  ['relation', '🔗 自分の研究との関連'],
-];
-
-function renderDetailMemos(p) {
-  const el = document.getElementById('detail-memos');
-  if (el.dataset.id === p.id) return;  // 入力中の再描画を避ける（開き直しで更新）
-  el.dataset.id = p.id;
-  el.innerHTML = MEMO_FIELDS.map(([field, label]) => {
-    const val = field === 'memo' ? (p.memo || '') : ((p.notes || {})[field] || '');
-    return `
-      <div class="memo-label">${label}</div>
-      <textarea class="memo" data-field="${field}" data-id="${p.id}"
-        placeholder="...">${escapeHtml(val)}</textarea>`;
-  }).join('') + `<div class="memo-hint">自動保存（Ctrl+Enterで即時保存）</div>`;
-}
-
-/* ══ SSEアップロード ════════════════════════════════════════════════ */
-async function uploadStream(formData, label) {
-  if (!apiKey()) { openSettings('APIキーを設定するとアップロードできます'); return; }
-  setStatus(`⏳ ${label} を送信中...`);
-
-  let res;
-  try {
-    res = await fetch('/api/upload/stream', {
-      method: 'POST', body: formData, headers: { 'X-API-Key': apiKey() },
-    });
-  } catch (e) {
-    setStatus(`❌ 通信エラー: ${e.message}`, true);
-    return;
-  }
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try { msg = (await res.json()).error || msg; } catch {}
-    setStatus(`❌ ${msg}`, true);
-    if (res.status === 401) openSettings(msg);
-    return;
-  }
-
-  setStatus('');
+/* ══ SSE ════════════════════════════════════════════════════════════ */
+async function readSSE(res) {
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -413,54 +453,139 @@ function handleSSE(block) {
       break;
     case 'meta':
       p.meta = d.meta; p.intext = d.intext; p.reference = d.reference;
+      if (d.tags && d.tags.length) p.tags = d.tags;
       break;
-    case 'summary':
-      p.analysis = { ...p.analysis, ...d };
-      delete p.analysis.id;
+    case 'summary': {
+      const { id, tags, ...rest } = d;
+      if (tags && tags.length) p.tags = tags;
+      p.analysis = { ...p.analysis, ...rest };
       break;
+    }
     case 'section':
       p.analysis = { ...p.analysis, [d.section]: d.content };
       break;
     case 'done':
-      Object.assign(p, d, { _full: true });
-      showToast(`✅ 「${(d.meta || {}).title || '論文'}」の解析が完了しました`);
+      Object.assign(p, d, { _full: true, _analyzing: false });
+      showToast(`✅ 「${(d.meta || {}).title || '文書'}」の解析が完了しました`);
       break;
     case 'error':
-      p.status = 'error';
-      p._error = d.error;
+      if (d.analyze) {  // 後追い解析の失敗：論文自体はerror扱いにしない
+        p._analyzing = false;
+        showToast(`❌ 解析失敗: ${d.error}`);
+      } else {
+        p.status = 'error';
+        p._error = d.error;
+      }
       break;
   }
   refreshItem(p);
   if (detailId === p.id) { renderDetailHead(p); renderDetailBody(p); }
 }
 
-/* ══ 入力（PDF / URL） ══════════════════════════════════════════════ */
-function uploadHan() { return hanOverride; }
-function setHanOverride(h) {
-  hanOverride = h;
-  localStorage.setItem('last_han', h);
-  document.getElementById('han-chip').textContent = `追加先: ${h}班`;
+/* ══ アップロード（同時3本までのキュー） ════════════════════════════ */
+let activeUploads = 0;
+const uploadQueue = [];
+const MAX_CONCURRENT = 3;
+
+function enqueueUpload(fd, label) {
+  uploadQueue.push([fd, label]);
+  pumpUploads();
+}
+function pumpUploads() {
+  while (activeUploads < MAX_CONCURRENT && uploadQueue.length) {
+    const [fd, label] = uploadQueue.shift();
+    activeUploads++;
+    uploadStream(fd, label).finally(() => {
+      activeUploads--;
+      pumpUploads();
+    });
+  }
+  if (uploadQueue.length) setStatus(`⏳ 処理中 ${activeUploads}件 / 順番待ち ${uploadQueue.length}件`);
+}
+
+async function uploadStream(formData, label) {
+  setStatus(`⏳ ${label} を送信中...`);
+  let res;
+  try {
+    res = await fetch('/api/upload/stream', {
+      method: 'POST', body: formData, headers: { 'X-API-Key': apiKey() },
+    });
+  } catch (e) {
+    setStatus(`❌ 通信エラー: ${e.message}`, true);
+    return;
+  }
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try { msg = (await res.json()).error || msg; } catch {}
+    setStatus(`❌ ${msg}`, true);
+    if (res.status === 401) openSettings(msg);
+    return;
+  }
+  setStatus('');
+  await readSSE(res);
+}
+
+function requireUploadHan() {
+  if (!apiKey()) { openSettings('APIキーを設定するとアップロードできます'); return null; }
+  if (currentHan === 'all') {
+    showToast('左上の班フィルターで追加先の班（A〜D）を選択してください');
+    return null;
+  }
+  return currentHan;
 }
 
 function uploadPdfFiles(files) {
+  const han = requireUploadHan();
+  if (!han) return;
   for (const file of files) {
     if (!file.name.toLowerCase().endsWith('.pdf')) { showToast(`${file.name} はPDFではありません`); continue; }
     const fd = new FormData();
     fd.append('pdf', file);
-    fd.append('han', uploadHan());
-    uploadStream(fd, file.name);
+    fd.append('han', han);
+    fd.append('mode', analysisMode);
+    enqueueUpload(fd, file.name);
   }
 }
 
 function uploadUrl() {
+  const han = requireUploadHan();
+  if (!han) return;
   const input = document.getElementById('url-input');
   const url = input.value.trim();
   if (!url) { input.focus(); return; }
   const fd = new FormData();
   fd.append('url', url);
-  fd.append('han', uploadHan());
-  uploadStream(fd, url);
+  fd.append('han', han);
+  fd.append('mode', analysisMode);
+  enqueueUpload(fd, url);
   input.value = '';
+}
+
+/* 後追いフル解析 */
+async function runAnalyze(id) {
+  if (!apiKey()) { openSettings('APIキーを設定すると解析できます'); return; }
+  const p = findPaper(id);
+  if (!p || p._analyzing) return;
+  p._analyzing = true;
+  refreshItem(p);
+  if (detailId === id) { renderDetailHead(p); renderDetailBody(p, true); }
+  try {
+    const res = await fetch(`/api/papers/${id}/analyze/stream`, {
+      method: 'POST', headers: { 'X-API-Key': apiKey() },
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { msg = (await res.json()).error || msg; } catch {}
+      showToast(`❌ ${msg}`);
+      if (res.status === 401) openSettings(msg);
+      return;
+    }
+    await readSSE(res);
+  } finally {
+    p._analyzing = false;
+    refreshItem(p);
+    if (detailId === id) { renderDetailHead(p); renderDetailBody(p); }
+  }
 }
 
 /* ══ アクション ═════════════════════════════════════════════════════ */
@@ -496,6 +621,33 @@ async function saveMemoField(id, field, value, notify = false) {
   if (notify) showToast('メモを保存しました');
 }
 
+async function saveTags(id, raw) {
+  const tags = raw.split(/[,、]/).map(s => s.trim()).filter(Boolean).slice(0, 2);
+  const updated = await patchPaper(id, { tags });
+  const p = findPaper(id);
+  if (p) p.tags = updated.tags;
+  refreshItem(p);
+  if (detailId === id) renderDetailHead(p);
+}
+
+async function saveMetaEdits(id) {
+  const meta = {};
+  document.querySelectorAll('#detail-body [data-meta-key]').forEach(inp => {
+    const k = inp.dataset.metaKey;
+    const v = inp.value.trim();
+    meta[k] = k === 'authors'
+      ? v.split(/[,、・]/).map(s => s.trim()).filter(Boolean)
+      : (v || null);
+  });
+  const updated = await patchPaper(id, { meta });
+  const p = findPaper(id);
+  if (p) Object.assign(p, { meta: updated.meta, intext: updated.intext, reference: updated.reference });
+  metaEditing = false;
+  refreshItem(p);
+  if (detailId === id) { renderDetailHead(p); renderDetailBody(p, true); }
+  showToast('メタデータを更新しました（引用も再生成）');
+}
+
 async function trashPaper(id) {
   await patchPaper(id, { trashed: true });
   const p = papers.find(x => x.id === id);
@@ -526,18 +678,17 @@ async function purgePaper(id) {
   showToast('完全に削除しました');
 }
 
-/* 参考文献一括コピー（表示中のもの・英語→日本語・第1著者ABC順） */
+/* 参考文献一括コピー（表示中・英語→日本語・第1著者ABC順・空行区切り） */
 function exportReferences() {
   const list = visiblePapers().filter(p => p.reference);
   if (list.length === 0) { showToast('コピーする論文がありません'); return; }
   const isJa = p => (p.analysis || {}).language === 'ja'
     || /[぀-ヿ一-鿿]/.test(((p.meta || {}).authors || []).join('') + (p.reference || ''));
-  const key = p => firstAuthor(p);
   const sorted = [
-    ...list.filter(p => !isJa(p)).sort((x, y) => key(x).localeCompare(key(y))),
-    ...list.filter(isJa).sort((x, y) => key(x).localeCompare(key(y), 'ja')),
+    ...list.filter(p => !isJa(p)).sort((x, y) => firstAuthor(x).localeCompare(firstAuthor(y))),
+    ...list.filter(isJa).sort((x, y) => firstAuthor(x).localeCompare(firstAuthor(y), 'ja')),
   ];
-  copyToClipboard(sorted.map(p => p.reference).join('\n'), null,
+  copyToClipboard(sorted.map(p => p.reference).join('\n\n'), null,
     `参考文献リスト ${sorted.length}件をコピーしました（ABC順）`);
 }
 
@@ -564,9 +715,9 @@ async function saveAndTestKey() {
     const res = await fetch('/api/test-key', { method: 'POST', headers: { 'X-API-Key': key } });
     const d = await res.json();
     if (res.ok && d.ok) {
-      st.textContent = '✅ 接続OK！';
+      st.textContent = '✅ 接続OK！（この端末に保存されました。次回の入力は不要です）';
       st.className = 'ok';
-      setTimeout(closeSettings, 900);
+      setTimeout(closeSettings, 1300);
     } else {
       st.textContent = `❌ ${d.error || '接続できませんでした'}`;
       st.className = 'ng';
@@ -578,7 +729,6 @@ async function saveAndTestKey() {
 }
 
 /* ══ イベント配線 ═══════════════════════════════════════════════════ */
-// 一覧・詳細内のクリック（委譲）
 function handleActionClick(e) {
   const opener = e.target.closest('[data-open]');
   if (opener) { openDetail(opener.dataset.open); return; }
@@ -586,7 +736,7 @@ function handleActionClick(e) {
   const btn = e.target.closest('[data-action]');
   if (!btn) return;
   const id = btn.dataset.id;
-  const p = findPaper(id);
+  const p = id && findPaper(id);
   switch (btn.dataset.action) {
     case 'copy-intext':  p && copyToClipboard(p.intext || '', btn, p.intext); break;
     case 'copy-ref':     p && copyToClipboard(p.reference || '', btn, '参考文献をコピーしました'); break;
@@ -594,6 +744,22 @@ function handleActionClick(e) {
     case 'trash':        trashPaper(id); break;
     case 'restore':      restorePaper(id); break;
     case 'purge':        purgePaper(id); break;
+    case 'analyze':      runAnalyze(id); break;
+    case 'meta-edit':    metaEditing = true;  p && renderDetailBody(p, true); break;
+    case 'meta-cancel':  metaEditing = false; p ? renderDetailBody(p, true) : renderDetail(); break;
+    case 'meta-save':    saveMetaEdits(id); break;
+    case 'edit-tags': {
+      const holder = document.getElementById('detail-tags');
+      const cur = (findPaper(detailId)?.tags || []).join(', ');
+      holder.innerHTML = `<input id="tags-input" value="${escapeHtml(cur)}"
+        placeholder="タグ2つまで（カンマ区切り）">`;
+      const inp = document.getElementById('tags-input');
+      inp.focus();
+      const commit = () => saveTags(detailId, inp.value);
+      inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') commit(); });
+      inp.addEventListener('blur', commit);
+      break;
+    }
   }
 }
 cardsEl.addEventListener('click', handleActionClick);
@@ -606,13 +772,12 @@ detailModal.addEventListener('click', e => {
   if (tab) {
     localStorage.setItem('card_view', tab.dataset.tab);
     const p = findPaper(detailId);
-    if (p) { renderDetailTabs(); renderDetailBody(p); }
+    if (p) { renderDetailTabs(); renderDetailBody(p, true); }
     return;
   }
   handleActionClick(e);
 });
 
-// 詳細モーダル内: 班変更・メモ（委譲）
 detailModal.addEventListener('change', async e => {
   if (e.target.id === 'detail-han' && detailId) {
     const updated = await patchPaper(detailId, { han: e.target.value });
@@ -636,7 +801,6 @@ detailModal.addEventListener('keydown', e => {
   }
 });
 
-// Esc でモーダルを閉じる
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (!detailModal.hidden) closeDetail();
@@ -644,14 +808,13 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// 班フィルター（アップロード先も追従）
+// 班フィルター（＝アップロード先）
 document.getElementById('filters').addEventListener('click', e => {
   const btn = e.target.closest('.filter-btn');
   if (!btn) return;
   document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   currentHan = btn.dataset.han;
-  if (currentHan !== 'all') setHanOverride(currentHan);
   renderAll();
 });
 
@@ -676,6 +839,19 @@ function updateViewToggle() {
     b.classList.toggle('active', b.dataset.view === viewMode));
 }
 
+// 解析モード（フル/ライト）
+document.getElementById('mode-toggle').addEventListener('click', e => {
+  const btn = e.target.closest('[data-analysis-mode]');
+  if (!btn) return;
+  analysisMode = btn.dataset.analysisMode;
+  localStorage.setItem('analysis_mode', analysisMode);
+  updateModeToggle();
+});
+function updateModeToggle() {
+  document.querySelectorAll('#mode-toggle [data-analysis-mode]').forEach(b =>
+    b.classList.toggle('active', b.dataset.analysisMode === analysisMode));
+}
+
 // ゴミ箱切替
 document.getElementById('btn-trash').addEventListener('click', async () => {
   trashMode = !trashMode;
@@ -683,7 +859,7 @@ document.getElementById('btn-trash').addEventListener('click', async () => {
   renderAll();
 });
 
-// アップロードタブ（PDF/URL）・班チップ
+// アップロードタブ（PDF/URL）
 document.querySelectorAll('.utab').forEach(tab => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.utab').forEach(t => t.classList.remove('active'));
@@ -692,12 +868,9 @@ document.querySelectorAll('.utab').forEach(tab => {
     document.getElementById('pane-pdf').hidden = !isPdf;
     document.getElementById('pane-url').hidden = isPdf;
     document.getElementById('upload-hint').textContent = isPdf
-      ? 'PDFはこの枠にドラッグ＆ドロップでもOK（追加先は上の班フィルターに連動）'
-      : 'arXiv・DOIのURLはGeminiを使わず書誌情報を直接取得します';
+      ? 'PDFはこの枠にドラッグ＆ドロップでもOK。追加先は上で選択中の班'
+      : 'arXiv・DOIは書誌情報を直接取得。ニュース・ブログ等は自動判別して簡易解析';
   });
-});
-document.getElementById('han-chip').addEventListener('click', () => {
-  setHanOverride(HANS[(HANS.indexOf(hanOverride) + 1) % HANS.length]);
 });
 
 // PDF選択・ドラッグ＆ドロップ
@@ -743,8 +916,8 @@ document.getElementById('api-key-input').addEventListener('keydown', e => {
 /* ══ 起動 ═══════════════════════════════════════════════════════════ */
 document.querySelector(`.filter-btn[data-han="${currentHan}"]`).classList.add('active');
 document.getElementById('sort-select').value = sortKey;
-setHanOverride(hanOverride);
 updateViewToggle();
+updateModeToggle();
 loadPapers().then(() => {
   if (!apiKey()) openSettings();
 });

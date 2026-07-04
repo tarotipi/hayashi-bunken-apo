@@ -73,9 +73,10 @@ def _store_pdf(pid: str, pdf_bytes: bytes):
 
 
 def _light(p: dict) -> dict:
-    """一覧用の軽量表現（重いanalysis本文を省く。テーマ一言だけ残す）"""
+    """一覧用の軽量表現（重いanalysis本文を省く。表示に要る小物だけ残す）"""
     a = p.get("analysis") or {}
-    return {**p, "analysis": {k: a.get(k) for k in ("theme_oneword", "language") if a.get(k)}}
+    keep = ("theme_oneword", "language", "emoji", "doc_kind")
+    return {**p, "analysis": {k: a.get(k) for k in keep if a.get(k)}}
 
 
 def err(status: int, msg: str) -> JSONResponse:
@@ -90,7 +91,7 @@ async def validation_error(request: Request, exc: RequestValidationError):
 
 
 def new_paper(han: str, meta: Optional[dict] = None, analysis: Optional[dict] = None,
-              status: str = "done") -> dict:
+              status: str = "done", tags: Optional[list] = None) -> dict:
     meta = meta or {}
     analysis = analysis or {}
     lang = citations.detect_lang(meta, analysis)
@@ -102,15 +103,22 @@ def new_paper(han: str, meta: Optional[dict] = None, analysis: Optional[dict] = 
         "intext":    citations.fmt_intext(meta, lang) if meta else "",
         "reference": citations.fmt_reference(meta, lang) if meta else "",
         "memo":      "",
+        "tags":      tags or [],
         "status":    status,
         "added_at":  datetime.datetime.now().isoformat(),
     }
 
 
 def _stage1_analysis(result: dict) -> dict:
-    """extract_metaの結果からanalysis部分（テーマ一言・超簡単要約・言語）を取り出す"""
-    return {k: result.get(k) for k in ("theme_oneword", "simple_summary", "language")
+    """extract_metaの結果からanalysis部分を取り出す（テーマ一言・要約・種別・絵文字など）"""
+    return {k: result.get(k)
+            for k in ("theme_oneword", "simple_summary", "language", "doc_kind", "emoji", "key_points")
             if result.get(k)}
+
+
+def _stage1_tags(result: dict) -> list:
+    tags = result.get("display_tags") or []
+    return [str(t) for t in tags[:2] if t]
 
 
 # ── 既存エンドポイント（URL・形式とも不変） ─────────────────────────────
@@ -132,14 +140,18 @@ def get_paper(pid: str):
 
 
 @app.get("/api/papers/{pid}/pdf")
-def download_pdf(pid: str):
+def download_pdf(pid: str, dl: int = 0):
+    """既定はブラウザ内表示（inline）。?dl=1 でダウンロード"""
     path = db.pdf_path(pid)
     if not path.exists():
         return err(404, "この論文のPDFは保存されていません（URL登録または旧データ）")
     paper = db.get_paper(pid)
     title = ((paper or {}).get("meta") or {}).get("title") or pid
     fname = "".join(c for c in title if c not in '\\/:*?"<>|')[:80] + ".pdf"
-    return FileResponse(path, media_type="application/pdf", filename=fname)
+    if dl:
+        return FileResponse(path, media_type="application/pdf", filename=fname)
+    return FileResponse(path, media_type="application/pdf",
+                        content_disposition_type="inline", filename=fname)
 
 
 @app.post("/api/upload")
@@ -159,7 +171,8 @@ async def upload(pdf: UploadFile = File(None), han: str = Form(""),
     except Exception as e:
         return err(500, gemini.error_message(e))
 
-    paper = new_paper(han, result.get("meta") or {}, _stage1_analysis(result))
+    paper = new_paper(han, result.get("meta") or {}, _stage1_analysis(result),
+                      tags=_stage1_tags(result))
     db.insert_paper(paper)
     await asyncio.to_thread(_store_pdf, paper["id"], data)
     return db.get_paper(paper["id"])
@@ -180,11 +193,20 @@ async def patch_paper(pid: str, request: Request):
         fields["memo"] = body["memo"]
     if "notes" in body and isinstance(body["notes"], dict):
         fields["notes"] = {**paper["notes"], **body["notes"]}  # 部分更新
+    if "tags" in body and isinstance(body["tags"], list):
+        fields["tags"] = [str(t) for t in body["tags"] if str(t).strip()]
     if "trashed" in body:
         db.set_trashed(pid, bool(body["trashed"]))
+    if "meta" in body and isinstance(body["meta"], dict):
+        # メタデータの手動編集（不明項目の補完など）。部分マージ
+        allowed = {"title", "authors", "year", "journal", "volume", "issue",
+                   "pages", "doi", "publisher", "url", "source_type", "keywords"}
+        merged = {**paper["meta"], **{k: v for k, v in body["meta"].items() if k in allowed}}
+        fields["meta"] = paper["meta"] = merged
     if "han" in body:
         fields["han"] = body["han"]
-        # 旧版の挙動を維持：班変更時にintext/referenceを再生成
+    if "meta" in fields or "han" in body:
+        # メタデータ・班の変更時は引用文字列を再生成
         lang = citations.detect_lang(paper["meta"], paper["analysis"])
         fields["intext"] = citations.fmt_intext(paper["meta"], lang)
         fields["reference"] = citations.fmt_reference(paper["meta"], lang,
@@ -227,6 +249,7 @@ async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
         return err(500, f"URLの取得に失敗しました: {e}")
 
     analysis = {}
+    tags = []
     if meta is None:
         # arXiv/DOIでない一般URL → Geminiでメタデータ抽出
         try:
@@ -243,8 +266,9 @@ async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
         if not meta.get("url"):  # Geminiが url: null を返すことがある
             meta["url"] = body.url
         analysis = _stage1_analysis(result)
+        tags = _stage1_tags(result)
 
-    paper = new_paper(body.han, meta, analysis)
+    paper = new_paper(body.han, meta, analysis, tags=tags)
     db.insert_paper(paper)
     if pdf_bytes:
         await asyncio.to_thread(_store_pdf, paper["id"], pdf_bytes)
@@ -258,7 +282,8 @@ def _sse(event: str, data) -> str:
 
 @app.post("/api/upload/stream")
 async def upload_stream(pdf: UploadFile = File(None), url: Optional[str] = Form(None),
-                        han: str = Form(""), x_api_key: Optional[str] = Header(None)):
+                        han: str = Form(""), mode: str = Form("full"),
+                        x_api_key: Optional[str] = Header(None)):
     if not pdf and not url:
         return err(400, "PDFまたはURLを指定してください")
     try:
@@ -268,14 +293,19 @@ async def upload_stream(pdf: UploadFile = File(None), url: Optional[str] = Form(
 
     pdf_bytes = await pdf.read() if pdf else None
     return StreamingResponse(
-        _process_stream(key, han, pdf_bytes, url),
+        _process_stream(key, han, pdf_bytes, url, mode),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
-async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes], url: Optional[str]):
-    """SSEイベント列: paper_created → meta → summary → section×8 → done / error"""
+async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes],
+                          url: Optional[str], mode: str = "full"):
+    """SSEイベント列: paper_created → (pdf) → meta → summary → section×8 → done / error
+
+    2段目（8セクション解析）を実行するのは mode=="full" かつ doc_kind が論文のときだけ。
+    ニュース・ブログ等は1段目の要点(key_points)で完結（トークン節約）。
+    """
     paper = new_paper(han, status="processing")
     pid = paper["id"]
     db.insert_paper(paper)
@@ -292,36 +322,43 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes], url: O
             await asyncio.to_thread(_store_pdf, pid, pdf_bytes)
             yield _sse("pdf", {"id": pid, "has_pdf": True})
 
-        # 2. メタデータ確定 + テーマ一言・超簡単要約
+        # 2. メタデータ確定 + テーマ一言・要約・種別判定
         analysis = {}
+        tags = []
         if pre_meta is not None:
             meta = pre_meta
         else:
             result = await gemini.extract_meta(key, text)
             meta = result.get("meta") or {}
             analysis = _stage1_analysis(result)
+            tags = _stage1_tags(result)
             if url and not meta.get("url"):
                 meta["url"] = url
 
         lang = citations.detect_lang(meta, analysis)
         intext = citations.fmt_intext(meta, lang)
         reference = citations.fmt_reference(meta, lang)
-        db.update_paper(pid, meta=meta, analysis=analysis, intext=intext, reference=reference)
-        yield _sse("meta", {"id": pid, "meta": meta, "intext": intext, "reference": reference})
+        db.update_paper(pid, meta=meta, analysis=analysis, tags=tags,
+                        intext=intext, reference=reference)
+        yield _sse("meta", {"id": pid, "meta": meta, "intext": intext,
+                            "reference": reference, "tags": tags})
 
         if pre_meta is not None and text.strip():
-            # arXiv/DOI: アブストラクトから要約系を補完
+            # arXiv/DOI: 本文/アブストラクトから要約系を補完
             result = await gemini.extract_meta(key, text)
             analysis = _stage1_analysis(result)
+            tags = _stage1_tags(result)
             if not meta.get("summary_ja"):
                 meta["summary_ja"] = (result.get("meta") or {}).get("summary_ja")
                 db.update_paper(pid, meta=meta)
+            db.update_paper(pid, tags=tags)
         if analysis:
             db.update_paper(pid, analysis=analysis)
-            yield _sse("summary", {"id": pid, **analysis})
+            yield _sse("summary", {"id": pid, "tags": tags, **analysis})
 
-        # 3. 残り8セクションをストリーム生成（1セクション完成ごとに保存・送出）
-        if text.strip():
+        # 3. 8セクション解析：フルモード かつ 論文のときだけ（トークン節約）
+        is_paper = analysis.get("doc_kind", "paper") == "paper"
+        if mode == "full" and is_paper and text.strip():
             async for section, content in gemini.stream_sections(key, text):
                 analysis[section] = content
                 db.update_paper(pid, analysis=analysis)
@@ -337,6 +374,51 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes], url: O
         current = db.get_paper(pid)
         if current and current["status"] == "processing":
             db.update_paper(pid, status="error")
+
+
+@app.post("/api/papers/{pid}/analyze/stream")
+async def analyze_stream(pid: str, x_api_key: Optional[str] = Header(None)):
+    """後追いフル解析：保存済みPDF（無ければmeta.url）からテキストを取り直して8セクション生成"""
+    paper = db.get_paper(pid)
+    if not paper:
+        return err(404, "not found")
+    try:
+        key = gemini.resolve_api_key(x_api_key)
+    except gemini.ApiKeyError as e:
+        return err(401, str(e))
+    return StreamingResponse(
+        _analyze_stream(key, paper),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _analyze_stream(key: str, paper: dict):
+    pid = paper["id"]
+    try:
+        pdf_file = db.pdf_path(pid)
+        if pdf_file.exists():
+            text = await asyncio.to_thread(sources.extract_pdf_text, pdf_file.read_bytes())
+        elif (paper["meta"] or {}).get("url"):
+            _, text, _ = await sources.resolve_url(paper["meta"]["url"])
+        else:
+            yield _sse("error", {"id": pid, "analyze": True,
+                                 "error": "解析元がありません（PDF未保存・URLなし）"})
+            return
+        if not text.strip():
+            yield _sse("error", {"id": pid, "analyze": True,
+                                 "error": "テキストを抽出できませんでした"})
+            return
+
+        analysis = paper["analysis"] or {}
+        async for section, content in gemini.stream_sections(key, text):
+            analysis[section] = content
+            db.update_paper(pid, analysis=analysis)
+            yield _sse("section", {"id": pid, "section": section, "content": content})
+        db.update_paper(pid, status="done")
+        yield _sse("done", db.get_paper(pid))
+    except Exception as e:
+        yield _sse("error", {"id": pid, "analyze": True, "error": gemini.error_message(e)})
 
 
 if __name__ == "__main__":
