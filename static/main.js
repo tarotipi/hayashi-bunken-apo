@@ -103,6 +103,7 @@ function renderAll() {
 
   document.getElementById('drop-zone').style.display = trashMode ? 'none' : '';
   document.getElementById('btn-trash').classList.toggle('active', trashMode);
+  updateUploadGate();
 
   cardsEl.className = viewMode === 'gallery' ? 'view-gallery' : 'view-list';
   if (list.length === 0) {
@@ -530,6 +531,28 @@ async function uploadStream(formData, label) {
   await readSSE(res);
 }
 
+function updateUploadHint() {
+  const hintEl = document.getElementById('upload-hint');
+  if (currentHan === 'all') {
+    hintEl.textContent = '上で班（A〜D）を選択するとアップロードできます';
+    return;
+  }
+  const isPdf = document.querySelector('.utab.active')?.dataset.mode !== 'url';
+  hintEl.textContent = isPdf
+    ? 'PDFはこの枠にドラッグ＆ドロップでもOK。追加先は上で選択中の班'
+    : 'arXiv・DOIは書誌情報を直接取得。ニュース・ブログ等は自動判別して簡易解析';
+}
+
+function updateUploadGate() {
+  const blocked = currentHan === 'all';
+  document.getElementById('btn-pick').disabled = blocked;
+  document.getElementById('pdf-input').disabled = blocked;
+  document.getElementById('url-input').disabled = blocked;
+  document.getElementById('btn-url').disabled = blocked;
+  document.getElementById('drop-zone').classList.toggle('gate-disabled', blocked);
+  updateUploadHint();
+}
+
 function requireUploadHan() {
   if (!apiKey()) { openSettings('APIキーを設定するとアップロードできます'); return null; }
   if (currentHan === 'all') {
@@ -872,9 +895,7 @@ document.querySelectorAll('.utab').forEach(tab => {
     const isPdf = tab.dataset.mode === 'pdf';
     document.getElementById('pane-pdf').hidden = !isPdf;
     document.getElementById('pane-url').hidden = isPdf;
-    document.getElementById('upload-hint').textContent = isPdf
-      ? 'PDFはこの枠にドラッグ＆ドロップでもOK。追加先は上で選択中の班'
-      : 'arXiv・DOIは書誌情報を直接取得。ニュース・ブログ等は自動判別して簡易解析';
+    updateUploadHint();
   });
 });
 
@@ -886,11 +907,15 @@ document.getElementById('pdf-input').addEventListener('change', e => {
   e.target.value = '';
 });
 const dropZone = document.getElementById('drop-zone');
-dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag'); });
+dropZone.addEventListener('dragover', e => {
+  e.preventDefault();
+  if (currentHan !== 'all') dropZone.classList.add('drag');
+});
 dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag'));
 dropZone.addEventListener('drop', e => {
   e.preventDefault();
   dropZone.classList.remove('drag');
+  if (currentHan === 'all') { showToast('左上の班フィルターで追加先の班（A〜D）を選択してください'); return; }
   if (e.dataTransfer.files.length) uploadPdfFiles(e.dataTransfer.files);
 });
 
