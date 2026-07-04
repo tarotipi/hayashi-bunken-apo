@@ -51,6 +51,14 @@ CREATE TABLE IF NOT EXISTS prep_tasks (
   done       INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS shared_links (
+  id       TEXT PRIMARY KEY,
+  han      TEXT NOT NULL DEFAULT '',
+  label    TEXT NOT NULL DEFAULT '',
+  url      TEXT NOT NULL DEFAULT '',
+  added_at TEXT
+);
 """
 
 DEFAULT_PREP_TASKS = ["質問票をつくる", "資料を送る", "日程を確定する"]
@@ -78,17 +86,18 @@ def _new_id():
 
 # ── ステータス自動判定 ──────────────────────────────────────────────────
 def compute_status(stakeholder_row: dict, meetings: list, events: list) -> str:
-    """status_overrideがあれば最優先。無ければ事実から自動判定"""
+    """status_overrideがあれば最優先。無ければ事実から自動判定。
+
+    met判定は「面談日時が過去」のみ。議事録の有無は判定に使わない
+    （未来の面談に事前メモを書いただけで面談済みになる誤判定を防ぐ）。
+    """
     if stakeholder_row.get("status_override"):
         return stakeholder_row["status_override"]
 
     now = datetime.datetime.now().isoformat()
-    has_past_or_minutes = any(m["datetime"] < now or (m.get("minutes") or "").strip()
-                              for m in meetings)
-    if has_past_or_minutes:
+    if any(m["datetime"] < now for m in meetings):
         return "met"
-    has_future = any(m["datetime"] >= now for m in meetings)
-    if has_future:
+    if any(m["datetime"] >= now for m in meetings):
         return "confirmed"
     if events:
         return "contacting"
@@ -243,6 +252,39 @@ def insert_task(mid, label: str) -> str:
         con.execute("INSERT INTO prep_tasks (id, meeting_id, label, done, sort_order)"
                     " VALUES (?,?,?,0,?)", (tid, mid, label, n))
     return tid
+
+
+# ── 班の共有リンク（Googleドキュメント等） ──────────────────────────────
+def list_links():
+    with _connect() as con:
+        rows = con.execute("SELECT * FROM shared_links ORDER BY han, added_at").fetchall()
+    return [dict(r) for r in rows]
+
+
+def insert_link(han: str, label: str, url: str) -> str:
+    lid = _new_id()
+    with _connect() as con:
+        con.execute("INSERT INTO shared_links (id, han, label, url, added_at) VALUES (?,?,?,?,?)",
+                    (lid, han, label, url, _now_iso()))
+    return lid
+
+
+def update_link(lid, **fields):
+    cols, vals = [], []
+    for k in ("han", "label", "url"):
+        if k in fields and fields[k] is not None:
+            cols.append(f"{k}=?")
+            vals.append(fields[k])
+    if not cols:
+        return
+    vals.append(lid)
+    with _connect() as con:
+        con.execute(f"UPDATE shared_links SET {', '.join(cols)} WHERE id=?", vals)
+
+
+def delete_link(lid):
+    with _connect() as con:
+        con.execute("DELETE FROM shared_links WHERE id=?", (lid,))
 
 
 def update_task(tid, **fields):

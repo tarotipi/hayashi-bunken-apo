@@ -146,15 +146,16 @@ function weekBarHTML(list) {
   }
   items.sort((a, b) => a.d - b.d);
   if (!items.length) return '<div class="week-bar empty-week">📅 今週の面談はありません</div>';
+  // 1件1行（長い名前・タスク名でも折り返しで欠けないように）
   const parts = items.map(({ s, m }) => {
     const undone = m.tasks.filter(t => !t.done);
     const prep = undone.length
       ? `<b class="warn">${escapeHtml(undone[0].label)}${undone.length > 1 ? ` ほか${undone.length - 1}件` : ''} 未</b>`
       : '<b class="ok">準備OK</b>';
-    return `<span class="week-item" data-open="${s.id}">` +
-      `${escapeHtml(s.name)} ${fmtDT(m.datetime)}（${prep}）</span>`;
+    return `<div class="week-item" data-open="${s.id}">` +
+      `<span class="week-when">${fmtDT(m.datetime)}</span> ${escapeHtml(s.name)}（${prep}）</div>`;
   });
-  return `<div class="week-bar">📅 <b>今週の面談 ${items.length}件</b>：${parts.join('')}</div>`;
+  return `<div class="week-bar"><div class="week-head">📅 今週の面談 ${items.length}件</div>${parts.join('')}</div>`;
 }
 
 /* ── 一覧ビュー ── */
@@ -192,7 +193,7 @@ function rowHTML(s) {
 function scheduleHTML(list) {
   const items = [];
   for (const s of list) for (const m of s.meetings) items.push({ s, m, d: new Date(m.datetime) });
-  if (!items.length) return '<div class="empty">面談の予定がありません。</div>';
+  if (!items.length) return '<div class="notice">面談の予定はまだありません。ステークホルダーの詳細から追加できます。</div>';
 
   const upcoming = items.filter(i => i.d >= todayStart()).sort((a, b) => a.d - b.d);
   const past = items.filter(i => i.d < todayStart()).sort((a, b) => b.d - a.d);
@@ -204,7 +205,7 @@ function scheduleHTML(list) {
     if (dateKey !== lastDate) { html += `<div class="sched-date">${dateKey}</div>`; lastDate = dateKey; }
     html += schedRowHTML(s, m, d, false);
   }
-  if (!upcoming.length) html += '<div class="empty">これからの面談はありません。</div>';
+  if (!upcoming.length) html += '<div class="notice">これからの面談はありません。</div>';
   if (past.length) {
     html += `<div class="sched-past-head">過去の面談（${past.length}件）</div>`;
     html += past.map(({ s, m, d }) => schedRowHTML(s, m, d, true)).join('');
@@ -310,10 +311,13 @@ function renderDetail() {
       <button class="btn-icon danger" data-act="delete">🗑 削除</button>
       <button class="detail-close" data-act="close" title="閉じる">✕</button>
     </div>
-    ${formHTML(s)}
+    <div class="sh-section first">
+      <h4>👤 基本情報</h4>
+      ${formHTML(s)}
+    </div>
 
     <div class="sh-section">
-      <h4>接点の記録（状態の自動判定に使われます）</h4>
+      <h4>📌 接点の記録<span class="h4-note">（状態の自動判定に使われます）</span></h4>
       <div>${s.events.map(e => `
         <span class="event-chip">${EVENT_LABEL[e.type] || e.type} ${escapeHtml((e.event_date || '').slice(0, 10))}
           <button data-del-event="${e.id}" title="削除">✕</button></span>`).join('') || ''}
@@ -326,7 +330,7 @@ function renderDetail() {
     </div>
 
     <div class="sh-section">
-      <h4>面談</h4>
+      <h4>🗓 面談</h4>
       ${s.meetings.map(m => meetingCardHTML(m)).join('') ||
         '<div class="empty-analysis" style="margin-bottom:10px">面談はまだありません</div>'}
       <div class="meeting-add">
@@ -589,4 +593,10 @@ document.addEventListener('keydown', e => {
 });
 
 /* ══ 起動 ═══════════════════════════════════════════════════════════ */
-reload();
+// deep link: ?view=schedule でスケジュールビュー、?sh=<id> で詳細を直接開く
+const _qs = new URLSearchParams(location.search);
+if (_qs.get('view') === 'schedule') view = 'schedule';
+reload().then(() => {
+  const sh = _qs.get('sh');
+  if (sh && findSh(sh)) openDetail(sh);
+});

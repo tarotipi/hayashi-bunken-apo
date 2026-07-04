@@ -23,7 +23,7 @@ import citations
 import db
 import gemini
 import sources
-from appointments import router as appointments_router
+from appointments import links_router, router as appointments_router
 
 INDEX_HTML = Path(__file__).parent / "templates" / "index.html"
 APPOINTMENTS_HTML = Path(__file__).parent / "templates" / "appointments.html"
@@ -65,6 +65,18 @@ app = FastAPI(title="paper-manager", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 app.mount("/thumbs", StaticFiles(directory=db.THUMBS_DIR), name="thumbs")
 app.include_router(appointments_router)
+app.include_router(links_router)
+
+
+@app.middleware("http")
+async def no_stale_cache(request: Request, call_next):
+    """HTML/JS/CSSの古いキャッシュで「更新が反映されない」を防ぐ。
+    no-cacheはETag再検証を強制するだけなので転送コストはほぼ増えない。"""
+    resp = await call_next(request)
+    ctype = resp.headers.get("content-type", "")
+    if request.url.path.startswith("/static") or ctype.startswith("text/html"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 def _store_pdf(pid: str, pdf_bytes: bytes):
