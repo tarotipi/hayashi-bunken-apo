@@ -1,9 +1,10 @@
 /* アポ管理ページ専用の差分スタイル（共通部分は style.css を再利用）
    アクセントは既存パレットのD班紫（--d: #a855f7）系で統一 */
 
-body.appt header h1 { color: #6d28d9; }
+/* アポ管理側の識別: サイドバーのアクティブ項目とブランドを紫トーンに */
+body.appt .nav-item.active { background: #ede9fe; color: #5b21b6; }
 /* フィルターのアクティブはダーク統一。紫の塗りは「＋追加」ボタンだけ（画面の主役） */
-body.appt .filter-btn[data-region].active { background: #1e293b; color: #fff; border-color: transparent; }
+body.appt .filter-btn[data-region].active { background: #1e293b; color: #fff; }
 body.appt .btn-primary { background: #7c3aed; }
 body.appt .btn-primary:hover { background: #6d28d9; }
 

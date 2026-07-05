@@ -310,7 +310,8 @@ const dd = v => v ? escapeHtml(String(v)) : UNKNOWN;
 
 const META_EDIT_FIELDS = [
   ['title', 'タイトル'], ['authors', '著者（カンマ区切り）'], ['year', '出版年'],
-  ['journal', '誌名'], ['publisher', '出版社'], ['volume', '巻'], ['issue', '号'],
+  ['journal', '誌名'], ['publisher', '出版社・発行組織'], ['place', '出版地'],
+  ['volume', '巻'], ['issue', '号'],
   ['pages', 'ページ'], ['doi', 'DOI'], ['url', 'URL'],
 ];
 
@@ -325,8 +326,10 @@ function metaBlock(p) {
       }).join('') +
       `<label>種別</label>
        <select data-meta-key="source_type">
-         ${['journal', 'book', 'chapter', 'conference', 'webpage'].map(t =>
-           `<option value="${t}" ${m.source_type === t ? 'selected' : ''}>${t}</option>`).join('')}
+         ${[['journal', 'journal（雑誌論文）'], ['book', 'book（本）'], ['chapter', 'chapter（本の一章）'],
+            ['conference', 'conference（会議録）'], ['report', 'report（報告書・白書）'],
+            ['webpage', 'webpage（Webページ）']].map(([t, lbl]) =>
+           `<option value="${t}" ${m.source_type === t ? 'selected' : ''}>${lbl}</option>`).join('')}
        </select>
        <div class="meta-form-actions">
          <button class="btn-primary" data-action="meta-save" data-id="${p.id}">保存</button>
@@ -334,18 +337,31 @@ function metaBlock(p) {
        </div>
       </div></div>`;
   }
+  const unc = new Set(m._uncertain || []);
+  // 表示行: [ラベル, 値, この行に対応するmetaキー（未確認判定用）]
   const rows = [
-    ['著者', (m.authors || []).join(', ')],
-    ['出版年', m.year], ['誌名', m.journal], ['出版社', m.publisher],
-    ['巻 / 号', [m.volume, m.issue].filter(Boolean).join(' / ')],
-    ['ページ', m.pages], ['DOI', m.doi], ['種別', m.source_type], ['言語', a.language],
-    ['URL', m.url ? `<a href="${escapeHtml(m.url)}" target="_blank" rel="noopener">${escapeHtml(m.url)}</a>` : null],
+    ['著者', (m.authors || []).join(', '), ['authors']],
+    ['出版年', m.year, ['year']], ['誌名', m.journal, ['journal']],
+    ['出版社', m.publisher, ['publisher']], ['出版地', m.place, ['place']],
+    ['巻 / 号', [m.volume, m.issue].filter(Boolean).join(' / '), ['volume', 'issue']],
+    ['ページ', m.pages, ['pages']], ['DOI', m.doi, ['doi']],
+    ['種別', m.source_type, ['source_type']], ['言語', a.language, []],
+    ['URL', m.url ? `<a href="${escapeHtml(m.url)}" target="_blank" rel="noopener">${escapeHtml(m.url)}</a>` : null, ['url']],
   ];
+  const rowHTML2 = ([k, v, keys]) => {
+    let val = k === 'URL' && v ? v : dd(v);
+    if (v && keys.some(key => unc.has(key))) {
+      val = `<span class="uncertain-val" title="AIの自動補完・未確認の情報です。✏️編集で確定するとこのマークは消えます">${val}<span class="unc-badge">未確認</span></span>`;
+    }
+    return `<dt>${k}</dt><dd>${val}</dd>`;
+  };
   return `<div class="section-block">
-    <h4>メタデータ <button class="btn-mini" data-action="meta-edit" title="不明の項目も手動で補完できます">✏️ 編集</button></h4>
-    <dl class="meta-table">` +
-    rows.map(([k, v]) => `<dt>${k}</dt><dd>${k === 'URL' && v ? v : dd(v)}</dd>`).join('') +
-    `</dl></div>`;
+    <h4>メタデータ
+      <button class="btn-mini" data-action="meta-edit" title="不明の項目も手動で補完できます">✏️ 編集</button>
+      <button class="btn-mini" data-action="enrich" data-id="${p.id}"
+        title="不明の項目をAIがGoogle検索で調べて補完します">${p._enriching ? '⏳ 調査中...' : '🔍 AIで補完'}</button>
+    </h4>
+    <dl class="meta-table">` + rows.map(rowHTML2).join('') + `</dl></div>`;
 }
 
 function fullView(p) {
@@ -607,6 +623,39 @@ async function runAnalyze(id) {
   }
 }
 
+/* 不明メタデータのAI補完（Google検索グラウンディング） */
+async function runEnrich(id) {
+  if (!apiKey()) { openSettings('APIキーを設定すると補完できます'); return; }
+  const p = findPaper(id);
+  if (!p || p._enriching) return;
+  p._enriching = true;
+  if (detailId === id) renderDetailBody(p, true);
+  try {
+    const res = await fetch(`/api/papers/${id}/enrich`, {
+      method: 'POST', headers: { 'X-API-Key': apiKey() },
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      showToast(`❌ ${d.error || 'HTTP ' + res.status}`);
+      if (res.status === 401) openSettings(d.error);
+      return;
+    }
+    Object.assign(p, d.paper, { _full: true, _enriching: false });
+    if (d.filled.length) {
+      const note = d.uncertain.length ? `（${d.uncertain.length}項目は要確認マーク付き）` : '';
+      showToast(`✅ ${d.filled.length}項目を補完しました${note}`);
+    } else {
+      showToast('検索しましたが、補完できる確かな情報は見つかりませんでした');
+    }
+  } catch (e) {
+    showToast(`❌ 通信エラー: ${e.message}`);
+  } finally {
+    p._enriching = false;
+    refreshItem(p);
+    if (detailId === id) { renderDetailHead(p); renderDetailBody(p, true); }
+  }
+}
+
 /* ══ アクション ═════════════════════════════════════════════════════ */
 function copyToClipboard(text, btn, toastMsg) {
   navigator.clipboard.writeText(text).then(() => {
@@ -697,18 +746,23 @@ async function purgePaper(id) {
   showToast('完全に削除しました');
 }
 
-/* 参考文献一括コピー（表示中・英語→日本語・第1著者ABC順・空行区切り） */
-function exportReferences() {
-  const list = visiblePapers().filter(p => p.reference);
-  if (list.length === 0) { showToast('コピーする論文がありません'); return; }
-  const isJa = p => (p.analysis || {}).language === 'ja'
-    || /[぀-ヿ一-鿿]/.test(((p.meta || {}).authors || []).join('') + (p.reference || ''));
+/* 参考文献一括コピー（表示中・英語→日本語・第1著者ABC順・空行区切り）
+   langFilter: 'all' | 'ja'（日本語のみ） | 'en'（英語のみ） */
+const isJaPaper = p => (p.analysis || {}).language === 'ja'
+  || /[぀-ヿ一-鿿]/.test(((p.meta || {}).authors || []).join('') + (p.reference || ''));
+
+function exportReferences(langFilter = 'all') {
+  let list = visiblePapers().filter(p => p.reference);
+  if (langFilter === 'ja') list = list.filter(isJaPaper);
+  if (langFilter === 'en') list = list.filter(p => !isJaPaper(p));
+  if (list.length === 0) { showToast('コピーする文献がありません'); return; }
   const sorted = [
-    ...list.filter(p => !isJa(p)).sort((x, y) => firstAuthor(x).localeCompare(firstAuthor(y))),
-    ...list.filter(isJa).sort((x, y) => firstAuthor(x).localeCompare(firstAuthor(y), 'ja')),
+    ...list.filter(p => !isJaPaper(p)).sort((x, y) => firstAuthor(x).localeCompare(firstAuthor(y))),
+    ...list.filter(isJaPaper).sort((x, y) => firstAuthor(x).localeCompare(firstAuthor(y), 'ja')),
   ];
+  const label = { all: '', ja: '・日本語のみ', en: '・英語のみ' }[langFilter];
   copyToClipboard(sorted.map(p => p.reference).join('\n\n'), null,
-    `参考文献リスト ${sorted.length}件をコピーしました（ABC順）`);
+    `参考文献リスト ${sorted.length}件をコピーしました（ABC順${label}）`);
 }
 
 /* ══ 設定モーダル ═══════════════════════════════════════════════════ */
@@ -764,6 +818,7 @@ function handleActionClick(e) {
     case 'restore':      restorePaper(id); break;
     case 'purge':        purgePaper(id); break;
     case 'analyze':      runAnalyze(id); break;
+    case 'enrich':       runEnrich(id); break;
     case 'meta-edit':    metaEditing = true;  p && renderDetailBody(p, true); break;
     case 'meta-cancel':  metaEditing = false; p ? renderDetailBody(p, true) : renderDetail(); break;
     case 'meta-save':    saveMetaEdits(id); break;
@@ -917,7 +972,22 @@ document.getElementById('url-input').addEventListener('keydown', e => {
 });
 
 // ヘッダー
-document.getElementById('btn-export').addEventListener('click', exportReferences);
+// 参考文献コピー: メニューで すべて/日本語のみ/英語のみ を選択
+document.getElementById('btn-export').addEventListener('click', e => {
+  e.stopPropagation();
+  const menu = document.getElementById('export-menu');
+  menu.hidden = !menu.hidden;
+});
+document.getElementById('export-menu').addEventListener('click', e => {
+  const btn = e.target.closest('[data-export]');
+  if (!btn) return;
+  document.getElementById('export-menu').hidden = true;
+  exportReferences(btn.dataset.export);
+});
+document.addEventListener('click', e => {
+  const menu = document.getElementById('export-menu');
+  if (!menu.hidden && !e.target.closest('.export-wrap')) menu.hidden = true;
+});
 document.getElementById('btn-settings').addEventListener('click', () => openSettings());
 
 // 設定モーダル
