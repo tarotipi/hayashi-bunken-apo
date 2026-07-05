@@ -141,9 +141,10 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
     "pages": "10-20",
     "doi": "10.xxx/yyy",
     "keywords": ["kw1", "kw2"],
-    "source_type": "journal|book|chapter|webpage",
-    "publisher": "出版社（本の場合）",
-    "url": "https://... (webpageの場合)",
+    "source_type": "journal|book|chapter|report|webpage",
+    "publisher": "出版社・発行組織（サイト運営組織を含め、必ず推定して入れる）",
+    "place": "出版地（本・報告書の場合。例: Tokyo, Washington, D.C.。不明ならnull）",
+    "url": "https://... (webpage/reportの場合)",
     "summary_ja": "1〜2文の日本語要約（具体的に）"
   },
   "theme_oneword": "この文書のテーマを一言で（日本語）",
@@ -157,6 +158,8 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
 }
 
 不明な項目は null。
+source_type: 白書・年次報告書・調査レポート・データベースは report。雑誌論文は journal、本は book、本の一章は chapter、それ以外のWebページは webpage。
+authors: 個人著者が特定できない場合は、発行組織名を1件だけ入れる（例: "外務省"、"World Bank"、"Japan International Cooperation Agency"）。"Unknown" や空配列にしない。
 doc_kind: 学術論文・学術書はpaper、報道記事はnews、個人・技術ブログはblog、企業サイト・製品ページはcorporate、その他はother。
 key_facts: 全ての文書種別で必須。背景事実・主張（アーギュメント）・研究や記事の意義・根拠・分析手法・分析結果のうち、この文書に当てはまるものを端的に箇条書きで。
 各項目の長さは内容に応じて自由（一言で済むものは短く、説明が要るものは長く。全項目を同じ長さに揃えない）。
@@ -202,9 +205,11 @@ async def extract_meta(key: str, text: str) -> dict:
 def _normalize_source_type(st) -> str:
     """モデルがenum外の値（例: "conference paper"）を返すことがあるため正規化"""
     s = (st or "").lower()
-    for kind in ("journal", "book", "chapter", "conference", "webpage"):
+    for kind in ("journal", "book", "chapter", "conference", "report", "webpage"):
         if kind in s:
             return kind
+    if any(k in s for k in ("white paper", "database", "dataset", "working paper")):
+        return "report"
     if "web" in s or "site" in s:
         return "webpage"
     return "journal"
@@ -257,3 +262,50 @@ async def stream_sections(key: str, text: str):
                 yield obj["section"], obj.get("content")
     if buf.strip("` \n"):
         print(f"⚠ stream_sections: 未パース残余 {len(buf)}文字: {buf[:120]!r}")
+
+
+# ── メタデータのAI補完（Google検索グラウンディング） ──────────────────
+ENRICH_FIELDS = ("title", "authors", "year", "journal", "volume", "issue",
+                 "pages", "doi", "publisher", "place", "url", "source_type")
+
+_ENRICH_PROMPT = '''以下の文献のメタデータで null（不明）のフィールドを、Google検索で調べて補完してください。
+
+現在のメタデータ:
+{meta_json}
+
+ルール:
+- nullのフィールドだけを埋める。既に値があるフィールドには触れない
+- 対象フィールド: {fields}
+- authorsを補完する場合、個人著者が見つからなければ発行組織名を1件
+- source_typeは journal|book|chapter|report|webpage のいずれか
+- 検索しても確信が持てなかった値は、値を入れた上で uncertain に必ずフィールド名を列挙する
+- どうしても分からないフィールドは出力に含めない（推測ででっち上げない）
+
+出力はJSONのみ（コードブロック不要）:
+{{"meta": {{補完できたフィールドのみ}}, "uncertain": ["確信の低いフィールド名"]}}
+'''
+
+
+async def enrich_meta(key: str, meta: dict) -> dict:
+    """不明フィールドをGoogle検索で補完。{"meta": {...}, "uncertain": [...]} を返す。
+
+    グラウンディング(google_search)とJSONモードは併用できないため、
+    テキスト応答から最初のJSONオブジェクトを切り出してパースする。
+    """
+    meta_public = {k: meta.get(k) for k in ENRICH_FIELDS}
+    prompt = _ENRICH_PROMPT.format(
+        meta_json=json.dumps(meta_public, ensure_ascii=False, indent=1),
+        fields=", ".join(ENRICH_FIELDS))
+    res = await _with_retry(lambda: _client(key).aio.models.generate_content(
+        model=MODEL_ANALYSIS,
+        contents=prompt,
+        config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())]),
+    ))
+    raw = _strip_fence(res.text or "")
+    start = raw.find("{")
+    if start < 0:
+        raise ValueError("AI補完の応答を解析できませんでした")
+    obj, _ = json.JSONDecoder().raw_decode(raw[start:])
+    if not isinstance(obj, dict):
+        raise ValueError("AI補完の応答形式が不正です")
+    return {"meta": obj.get("meta") or {}, "uncertain": obj.get("uncertain") or []}

@@ -223,8 +223,15 @@ async def patch_paper(pid: str, request: Request):
     if "meta" in body and isinstance(body["meta"], dict):
         # メタデータの手動編集（不明項目の補完など）。部分マージ
         allowed = {"title", "authors", "year", "journal", "volume", "issue",
-                   "pages", "doi", "publisher", "url", "source_type", "keywords"}
+                   "pages", "doi", "publisher", "place", "url", "source_type", "keywords"}
+        edited = {k for k in body["meta"] if k in allowed}
         merged = {**paper["meta"], **{k: v for k, v in body["meta"].items() if k in allowed}}
+        # 手動で編集した項目は「未確認（AI補完）」マークを解除する
+        uncertain = [u for u in merged.get("_uncertain", []) if u not in edited]
+        if uncertain:
+            merged["_uncertain"] = uncertain
+        else:
+            merged.pop("_uncertain", None)
         fields["meta"] = paper["meta"] = merged
     if "han" in body:
         fields["han"] = body["han"]
@@ -442,6 +449,52 @@ async def _analyze_stream(key: str, paper: dict):
         yield _sse("done", db.get_paper(pid))
     except Exception as e:
         yield _sse("error", {"id": pid, "analyze": True, "error": gemini.error_message(e)})
+
+
+@app.post("/api/papers/{pid}/enrich")
+async def enrich_paper(pid: str, x_api_key: Optional[str] = Header(None)):
+    """不明メタデータをGoogle検索グラウンディングで補完。
+
+    空のフィールドだけ埋める（ユーザー入力は上書きしない）。AIの確信が低い
+    フィールドは meta["_uncertain"] に記録し、手動編集で解除される。
+    """
+    paper = db.get_paper(pid)
+    if not paper:
+        return err(404, "not found")
+    try:
+        key = gemini.resolve_api_key(x_api_key)
+    except gemini.ApiKeyError as e:
+        return err(401, str(e))
+
+    meta = paper["meta"]
+    try:
+        result = await gemini.enrich_meta(key, meta)
+    except Exception as e:
+        return err(500, gemini.error_message(e))
+
+    filled = []
+    for k, v in result["meta"].items():
+        if k not in gemini.ENRICH_FIELDS or not v:
+            continue
+        cur = meta.get(k)
+        if cur in (None, "", []):  # 空欄のみ補完
+            meta[k] = v if k != "source_type" else gemini._normalize_source_type(v)
+            filled.append(k)
+
+    uncertain = sorted(set(meta.get("_uncertain", []))
+                       | {u for u in result["uncertain"] if u in filled})
+    if uncertain:
+        meta["_uncertain"] = uncertain
+    else:
+        meta.pop("_uncertain", None)
+
+    lang = citations.detect_lang(meta, paper["analysis"])
+    db.update_paper(pid, meta=meta,
+                    intext=citations.fmt_intext(meta, lang),
+                    reference=citations.fmt_reference(meta, lang,
+                                                      accessed=_added_date(paper)))
+    return {"paper": db.get_paper(pid), "filled": filled,
+            "uncertain": [u for u in uncertain if u in filled]}
 
 
 if __name__ == "__main__":
