@@ -23,6 +23,8 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 | ページ骨格・モーダルHTML | `templates/index.html` |
 | Geminiプロンプト・モデル・リトライ | `gemini.py`（`MODEL_META` / `MODEL_ANALYSIS` 定数、`_META_PROMPT` / `_SECTIONS_PROMPT`） |
 | 引用フォーマット（本文引用・参考文献） | `citations.py` ＋ **必ず** `scripts/test_citations.py` を更新して実行 |
+| AI補完・未確認マーク | `gemini.py: enrich_meta`（検索グラウンディング）・main.py `/enrich`・main.js `runEnrich` |
+| サイドバー・ナビ | 両テンプレートの `#sidebar` + style.css（YouTube風レール） |
 | APIエンドポイント・SSEイベント | `main.py` |
 | PDF抽出・URL/arXiv/CrossRef処理 | `sources.py` |
 | DBスキーマ・保存処理 | `db.py`（スキーマ変更時は papers.db のマイグレーションに注意） |
@@ -45,7 +47,8 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 - **Gemini 2段階**: ①メタデータ+テーマ+要約（flash-lite→503時flashフォールバック）②残り8セクションをJSONLストリーム（flash、thinkingデフォルトON）。パーサは `raw_decode` ベース（モデルがJSON内に改行を入れるため行分割禁止）
 - **APIキー解決順**: `X-API-Key` ヘッダー > `GOOGLE_API_KEY` 環境変数。サーバーに保存しない
 - **DB**: sqlite3直（ORMなし）。meta/analysisはJSON TEXTカラム。起動時に papers.json 自動取込（初回）と引用フォーマット再生成（冪等）が走る
-- **引用フォーマット**は `custom-style-en.csl` / `custom-style-ja.csl` の仕様を `citations.py` に直実装。言語は `analysis.language`（Gemini判定）→日本語文字ヒューリスティックの順。**CSLファイル自体・9セクションのJSONスキーマは変更禁止**（project_v2.md指定）
+- **引用フォーマットの正は「林光洋ゼミナール3年次論文執筆マニュアル.pdf」（フォルダ内）**。2026-07-06にCSL準拠からマニュアル準拠へ全面移行（本文中引用は英語文献も日本語約物で（Hirschman、1958年）形式、巻末jaは読点・年・「。」、enは本/報告書イタリック+出版地:出版社）。テスト期待値はマニュアルの例文そのもの。custom-style-*.cslは歴史的参照（もう使っていない）。言語は `analysis.language` →日本語文字ヒューリスティック。個人著者が無い場合は発行組織名を著者に使う（Unknown禁止・マニュアル例6）。source_typeに report（白書・報告書=イタリック/『』）あり
+- **AI補完**: POST `/api/papers/{id}/enrich`（Google検索グラウンディング・ユーザー起動）。空フィールドのみ埋め、低確信は `meta["_uncertain"]` に記録→フロントで控えめな「未確認」バッジ→手動編集で解除。9セクションのJSONスキーマは引き続き変更禁止
 - **アポ管理（/appointments）**: フィールドワークの人まわり管理。papers機能とは完全分離（appt_db.py / appointments.py / appt.js。既存ファイルへの変更はヘッダーのリンク1個とルート1個のみ）。Gemini不使用。
   - ステータスは事実から自動判定: 過去面談or議事録→面談済み / 未来面談→アポ確定 / 接点イベントあり→連絡中 / なし→未着手。`status_override`で手動上書き（""で自動に戻る）
   - 一覧は緊急度順（今週×準備未完了が最上位）。今週=月曜始まりの日曜まで。面談作成で定番準備タスク3件が自動挿入
