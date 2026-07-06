@@ -6,6 +6,7 @@
 (function () {
   let links = [];
   let editId = null;
+  let hanView = 'all';  // すべて | ''(全体共通) | A-D
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -37,6 +38,11 @@
     <div class="modal">
       <h2>🔗 班の共有リンク</h2>
       <p class="modal-hint" style="margin-top:-8px">研究計画書・調査票などの共有ドキュメント置き場。リンクとラベルはいつでも変更できます。</p>
+      <div class="filters" id="links-han-filter" style="margin-bottom:10px">
+        <button class="filter-btn active" data-lkhan="all">すべて</button>
+        <button class="filter-btn" data-lkhan="">全体共通</button>
+        ${['A', 'B', 'C', 'D'].map(h => `<button class="filter-btn" data-lkhan="${h}">${h}班</button>`).join('')}
+      </div>
       <div id="links-list"></div>
       <div class="links-add">
         <select id="lk-han">
@@ -80,10 +86,21 @@
 </div>`;
   }
 
+  function visibleLinks() {
+    if (hanView === 'all') return links;
+    if (hanView === '') return links.filter(l => !l.han);
+    // 班選択時はその班＋全体共通を表示
+    return links.filter(l => l.han === hanView || !l.han);
+  }
+
   function render() {
-    listEl.innerHTML = links.length
-      ? links.map(rowHTML).join('')
-      : '<div class="notice" style="margin-bottom:10px">まだリンクがありません。下から追加してください。</div>';
+    const list = visibleLinks();
+    listEl.innerHTML = list.length
+      ? list.map(rowHTML).join('')
+      : '<div class="notice" style="margin-bottom:10px">この表示条件のリンクはまだありません。下から追加してください。</div>';
+    overlay.querySelectorAll('[data-lkhan]').forEach(b =>
+      b.classList.toggle('active', b.dataset.lkhan === hanView ||
+        (hanView === 'all' && b.dataset.lkhan === 'all')));
   }
 
   async function api(method, path, body) {
@@ -105,6 +122,15 @@
 
   overlay.addEventListener('click', async e => {
     if (e.target === overlay || e.target.id === 'lk-close') { close(); return; }
+
+    const hanBtn = e.target.closest('[data-lkhan]');
+    if (hanBtn) {
+      hanView = hanBtn.dataset.lkhan;
+      // 班を選んでいる時は追加フォームの班も合わせる（全体共通/すべて→全体）
+      overlay.querySelector('#lk-han').value = (hanView === 'all' || hanView === '') ? '' : hanView;
+      render();
+      return;
+    }
 
     if (e.target.id === 'lk-add') {
       const label = overlay.querySelector('#lk-label').value.trim();
