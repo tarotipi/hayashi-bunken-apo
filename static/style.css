@@ -237,8 +237,11 @@ main { max-width: 1080px; margin: 0 auto; padding: 18px 16px; }
 /* 引用ビュー */
 .cite-box { display: flex; align-items: flex-start; gap: 8px; background: #f1f5f9;
   border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
-.cite-text { flex: 1; font-size: 13px; line-height: 1.6; word-break: break-word; }
-.cite-label { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+.cite-box.sub { background: #f8fafc; border: 1px dashed var(--border); }
+.cite-text { flex: 1; font-size: 13px; line-height: 1.6; word-break: break-word;
+  white-space: pre-wrap; }
+.cite-label { font-size: 11px; color: var(--muted); margin-bottom: 2px; font-weight: 600; }
+.cite-note { font-weight: 400; margin-left: 6px; color: #94a3b8; }
 
 /* メモ3枠 */
 #detail-memos { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 12px; }

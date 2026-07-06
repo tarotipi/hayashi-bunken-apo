@@ -423,13 +423,28 @@ function fullView(p) {
 }
 
 function citeView(p) {
-  return `
-    <div class="cite-label">本文中引用</div>
+  let html = `
+    <div class="cite-label">本文中引用（カッコ形式）</div>
     <div class="cite-box"><span class="cite-text">${escapeHtml(p.intext || '—')}</span>
-      <button class="btn-icon" data-action="copy-intext" data-id="${p.id}">📋</button></div>
-    <div class="cite-label">参考文献リスト形式</div>
+      <button class="btn-icon" data-action="copy-intext" data-id="${p.id}">📋</button></div>`;
+  if (p.intext_sub) {
+    html += `
+    <div class="cite-label">本文中引用（地の文）<span class="cite-note">「${escapeHtml(p.intext_sub)}によると、…」のように文頭で使う形</span></div>
+    <div class="cite-box sub"><span class="cite-text">${escapeHtml(p.intext_sub)}</span>
+      <button class="btn-icon" data-action="copy-intext-sub" data-id="${p.id}">📋</button></div>`;
+  }
+  html += `
+    <div class="cite-label">参考文献リスト（標準）</div>
     <div class="cite-box"><span class="cite-text">${escapeHtml(p.reference || '—')}</span>
       <button class="btn-icon" data-action="copy-ref" data-id="${p.id}">📋</button></div>`;
+  if (p.reference_url) {
+    html += `
+    <div class="cite-label">参考文献リスト（URL版）<span class="cite-note">リンクで参照する場合の表記</span></div>
+    <div class="cite-box"><span class="cite-text">${escapeHtml(p.reference_url)}</span>
+      <button class="btn-icon" data-action="copy-ref-url" data-id="${p.id}">📋</button></div>`;
+  }
+  html += `<div class="memo-hint">コピーすると、Word等に貼ったときジャーナル名が自動でイタリックになります</div>`;
+  return html;
 }
 
 /* ══ SSE ════════════════════════════════════════════════════════════ */
@@ -657,6 +672,39 @@ async function runEnrich(id) {
 }
 
 /* ══ アクション ═════════════════════════════════════════════════════ */
+/* 引用のリッチコピー: HTML版（*〜*→イタリック）とプレーン版（アスタリスク除去）を
+   同時にクリップボードへ。Word/Googleドキュメントに貼ると本物のイタリックになる */
+function citationToHtml(text) {
+  return escapeHtml(text)
+    .replace(/\*([^*]+)\*/g, '<i>$1</i>')
+    .replace(/\n/g, '<br>');
+}
+function citationToPlain(text) {
+  return text.replace(/\*([^*]+)\*/g, '$1');
+}
+async function copyCitation(text, btn, toastMsg) {
+  const plain = citationToPlain(text);
+  try {
+    if (window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html': new Blob([citationToHtml(text)], { type: 'text/html' }),
+        'text/plain': new Blob([plain], { type: 'text/plain' }),
+      })]);
+    } else {
+      await navigator.clipboard.writeText(plain);
+    }
+  } catch {
+    try { await navigator.clipboard.writeText(plain); } catch { return; }
+  }
+  if (btn) {
+    const orig = btn.textContent;
+    btn.classList.add('copied');
+    btn.textContent = '✅';
+    setTimeout(() => { btn.classList.remove('copied'); btn.textContent = orig; }, 1500);
+  }
+  if (toastMsg) showToast(toastMsg);
+}
+
 function copyToClipboard(text, btn, toastMsg) {
   navigator.clipboard.writeText(text).then(() => {
     if (btn) {
@@ -761,7 +809,7 @@ function exportReferences(langFilter = 'all') {
     ...list.filter(isJaPaper).sort((x, y) => firstAuthor(x).localeCompare(firstAuthor(y), 'ja')),
   ];
   const label = { all: '', ja: '・日本語のみ', en: '・英語のみ' }[langFilter];
-  copyToClipboard(sorted.map(p => p.reference).join('\n\n'), null,
+  copyCitation(sorted.map(p => p.reference).join('\n\n'), null,
     `参考文献リスト ${sorted.length}件をコピーしました（ABC順${label}）`);
 }
 
@@ -811,8 +859,10 @@ function handleActionClick(e) {
   const id = btn.dataset.id;
   const p = id && findPaper(id);
   switch (btn.dataset.action) {
-    case 'copy-intext':  p && copyToClipboard(p.intext || '', btn, p.intext); break;
-    case 'copy-ref':     p && copyToClipboard(p.reference || '', btn, '参考文献をコピーしました'); break;
+    case 'copy-intext':  p && copyCitation(p.intext || '', btn, p.intext); break;
+    case 'copy-intext-sub': p && copyCitation(p.intext_sub || '', btn, `${p.intext_sub}（地の文形式）をコピーしました`); break;
+    case 'copy-ref':     p && copyCitation(p.reference || '', btn, '参考文献（標準）をコピーしました'); break;
+    case 'copy-ref-url': p && copyCitation(p.reference_url || '', btn, '参考文献（URL版）をコピーしました'); break;
     case 'copy-summary': p && copyToClipboard((p.analysis || {}).simple_summary || (p.meta || {}).summary_ja || '', btn, '要約をコピーしました'); break;
     case 'trash':        trashPaper(id); break;
     case 'restore':      restorePaper(id); break;

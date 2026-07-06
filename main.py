@@ -37,17 +37,26 @@ def _added_date(paper) -> datetime.date:
         return datetime.date.today()
 
 
+def _citation_fields(meta: dict, analysis: dict, accessed=None) -> dict:
+    """4種の引用文字列（カッコ・地の文・標準・URL版）を一括生成"""
+    lang = citations.detect_lang(meta, analysis)
+    return {
+        "intext":        citations.fmt_intext(meta, lang),
+        "intext_sub":    citations.fmt_intext_narrative(meta, lang),
+        "reference":     citations.fmt_reference(meta, lang, accessed=accessed),
+        "reference_url": citations.fmt_reference_url(meta, lang, accessed=accessed) or "",
+    }
+
+
 def _regenerate_citations():
     """引用フォーマット変更を既存データに反映（起動時・冪等）"""
     changed = 0
     for p in db.list_papers():
         if not p["meta"]:
             continue
-        lang = citations.detect_lang(p["meta"], p["analysis"])
-        intext = citations.fmt_intext(p["meta"], lang)
-        reference = citations.fmt_reference(p["meta"], lang, accessed=_added_date(p))
-        if intext != p["intext"] or reference != p["reference"]:
-            db.update_paper(p["id"], intext=intext, reference=reference)
+        c = _citation_fields(p["meta"], p["analysis"], accessed=_added_date(p))
+        if any(c[k] != p.get(k) for k in c):
+            db.update_paper(p["id"], **c)
             changed += 1
     if changed:
         print(f"→ 引用フォーマットを{changed}件再生成しました")
@@ -111,14 +120,14 @@ def new_paper(han: str, meta: Optional[dict] = None, analysis: Optional[dict] = 
               status: str = "done", tags: Optional[list] = None) -> dict:
     meta = meta or {}
     analysis = analysis or {}
-    lang = citations.detect_lang(meta, analysis)
+    c = _citation_fields(meta, analysis) if meta else {
+        "intext": "", "intext_sub": "", "reference": "", "reference_url": ""}
     return {
         "id":        str(uuid.uuid4()),
         "han":       han,
         "meta":      meta,
         "analysis":  analysis,
-        "intext":    citations.fmt_intext(meta, lang) if meta else "",
-        "reference": citations.fmt_reference(meta, lang) if meta else "",
+        **c,
         "memo":      "",
         "tags":      tags or [],
         "status":    status,
@@ -237,10 +246,8 @@ async def patch_paper(pid: str, request: Request):
         fields["han"] = body["han"]
     if "meta" in fields or "han" in body:
         # メタデータ・班の変更時は引用文字列を再生成
-        lang = citations.detect_lang(paper["meta"], paper["analysis"])
-        fields["intext"] = citations.fmt_intext(paper["meta"], lang)
-        fields["reference"] = citations.fmt_reference(paper["meta"], lang,
-                                                      accessed=_added_date(paper))
+        fields.update(_citation_fields(paper["meta"], paper["analysis"],
+                                       accessed=_added_date(paper)))
     if fields:
         db.update_paper(pid, **fields)
     return db.get_paper(pid)
@@ -365,13 +372,9 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes],
             if url and not meta.get("url"):
                 meta["url"] = url
 
-        lang = citations.detect_lang(meta, analysis)
-        intext = citations.fmt_intext(meta, lang)
-        reference = citations.fmt_reference(meta, lang)
-        db.update_paper(pid, meta=meta, analysis=analysis, tags=tags,
-                        intext=intext, reference=reference)
-        yield _sse("meta", {"id": pid, "meta": meta, "intext": intext,
-                            "reference": reference, "tags": tags})
+        c = _citation_fields(meta, analysis)
+        db.update_paper(pid, meta=meta, analysis=analysis, tags=tags, **c)
+        yield _sse("meta", {"id": pid, "meta": meta, "tags": tags, **c})
 
         if pre_meta is not None and text.strip():
             # arXiv/DOI: 本文/アブストラクトから要約系を補完
@@ -488,11 +491,8 @@ async def enrich_paper(pid: str, x_api_key: Optional[str] = Header(None)):
     else:
         meta.pop("_uncertain", None)
 
-    lang = citations.detect_lang(meta, paper["analysis"])
     db.update_paper(pid, meta=meta,
-                    intext=citations.fmt_intext(meta, lang),
-                    reference=citations.fmt_reference(meta, lang,
-                                                      accessed=_added_date(paper)))
+                    **_citation_fields(meta, paper["analysis"], accessed=_added_date(paper)))
     return {"paper": db.get_paper(pid), "filled": filled,
             "uncertain": [u for u in uncertain if u in filled]}
 

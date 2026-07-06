@@ -29,7 +29,9 @@ CREATE TABLE IF NOT EXISTS papers (
   meta       TEXT NOT NULL DEFAULT '{}',
   analysis   TEXT NOT NULL DEFAULT '{}',
   intext     TEXT DEFAULT '',
+  intext_sub TEXT DEFAULT '',
   reference  TEXT DEFAULT '',
+  reference_url TEXT DEFAULT '',
   memo       TEXT DEFAULT '',
   notes      TEXT NOT NULL DEFAULT '{}',
   tags       TEXT NOT NULL DEFAULT '[]',
@@ -46,6 +48,8 @@ _MIGRATIONS = {
     "has_pdf":    "ALTER TABLE papers ADD COLUMN has_pdf INTEGER NOT NULL DEFAULT 0",
     "deleted_at": "ALTER TABLE papers ADD COLUMN deleted_at TEXT",
     "tags":       "ALTER TABLE papers ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+    "intext_sub":    "ALTER TABLE papers ADD COLUMN intext_sub TEXT DEFAULT ''",
+    "reference_url": "ALTER TABLE papers ADD COLUMN reference_url TEXT DEFAULT ''",
 }
 
 
@@ -96,7 +100,9 @@ def _to_dict(row):
         "meta":       json.loads(row["meta"]),
         "analysis":   json.loads(row["analysis"]),
         "intext":     row["intext"],
+        "intext_sub": row["intext_sub"] or "",
         "reference":  row["reference"],
+        "reference_url": row["reference_url"] or "",
         "memo":       row["memo"],
         "notes":      json.loads(row["notes"] or "{}"),
         "tags":       json.loads(row["tags"] or "[]"),
@@ -123,11 +129,13 @@ def get_paper(pid):
 def insert_paper(p):
     with _connect() as con:
         con.execute(
-            "INSERT INTO papers (id, han, meta, analysis, intext, reference, memo, notes, tags, status, has_pdf, added_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO papers (id, han, meta, analysis, intext, intext_sub, reference,"
+            " reference_url, memo, notes, tags, status, has_pdf, added_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (p["id"], p["han"], json.dumps(p["meta"], ensure_ascii=False),
              json.dumps(p.get("analysis") or {}, ensure_ascii=False),
-             p["intext"], p["reference"], p.get("memo", ""),
+             p["intext"], p.get("intext_sub", ""), p["reference"],
+             p.get("reference_url", ""), p.get("memo", ""),
              json.dumps(p.get("notes") or {}, ensure_ascii=False),
              json.dumps(p.get("tags") or [], ensure_ascii=False),
              p.get("status", "done"), int(p.get("has_pdf", False)), p["added_at"]),
