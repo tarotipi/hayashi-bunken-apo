@@ -6,9 +6,12 @@ let hanFilter = 'all';
 let regionFilter = 'all';
 let view = localStorage.getItem('appt_view') || 'list';
 let detailId = null;      // 開いている詳細のid
+let modalTab = 'info';    // info（基本情報） | meetings（ミーティング）
 let creating = false;     // 新規作成モード
 let draft = {};           // 新規作成フォームの値
-const openMinutes = new Set();  // 議事録を開いている面談id
+let addingMeeting = false;   // ミーティング追加フォームの表示中か
+let calOffset = 0;           // カレンダーの表示月（今月からのオフセット）
+const openMinutes = new Set();  // 議事録を開いているミーティングid
 
 const contentEl = document.getElementById('content');
 const weekBarEl = document.getElementById('week-bar');
@@ -17,8 +20,11 @@ const modalBox = document.getElementById('sh-modal-box');
 
 const HANS = ['A', 'B', 'C', 'D'];
 const REGION_LABEL = { domestic: '国内', philippines: '🇵🇭 フィリピン' };
-const STATUS_LABEL = { not_started: '未着手', contacting: '連絡中', confirmed: 'アポ確定', met: '面談済み' };
+const STATUS_LABEL = { not_started: '未着手', contacting: '連絡中', confirmed: 'アポ確定', met: '実施済み' };
 const EVENT_LABEL = { emailed: '✉️ メールした', referral_asked: '🤝 紹介を頼んだ', met: '👥 会った' };
+const KIND_LABEL = { org: '🏢 団体・組織', person: '👤 個人' };
+const PRESET_ATTRS = ['学術関係者', 'NGO・NPO', '企業', '行政・公的機関',
+                      '紹介者・仲介者', 'エンドユーザー', '地域の統治組織'];
 
 /* ══ ユーティリティ ═════════════════════════════════════════════════ */
 function escapeHtml(s) {
@@ -38,14 +44,14 @@ function showToast(msg) {
 const findSh = id => stakeholders.find(x => x.id === id);
 
 const WEEKDAYS = '日月火水木金土';
-function fmtDT(iso) {  // "2026-07-10T14:00" → "7/10(金) 14:00"
+function fmtDT(iso) {
   const d = new Date(iso);
   if (isNaN(d)) return escapeHtml(iso);
   return `${d.getMonth() + 1}/${d.getDate()}(${WEEKDAYS[d.getDay()]}) ` +
     `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 function todayStart() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
-function endOfWeek() {  // 今週の日曜 23:59（月曜始まり）
+function endOfWeek() {
   const d = new Date();
   const mon0 = (d.getDay() + 6) % 7;
   const s = new Date(d);
@@ -93,14 +99,14 @@ function prepHTML(tasks) {
     `${undone.length > 1 ? ` ほか${undone.length - 1}件` : ''} 未</span>`;
 }
 
-/* 並び順: 今週会う人(準備未完了→完了) → それ以降の予定 → 連絡中 → 未着手 → 面談済み */
+/* 並び順: 今週会う人(準備未完了→完了) → それ以降の予定 → 連絡中 → 未着手 → 実施済み */
 function urgencyGroup(s) {
   const nm = s.next_meeting_at ? new Date(s.next_meeting_at) : null;
   if (nm && nm <= endOfWeek()) return s.prep_remaining > 0 ? 0 : 1;
   if (nm) return 2;
   if (s.status === 'contacting') return 3;
   if (s.status === 'not_started') return 4;
-  return 5;  // met
+  return 5;
 }
 function sortByUrgency(list) {
   return [...list].sort((a, b) => {
@@ -131,7 +137,7 @@ function render() {
     weekBarEl.innerHTML = weekBarHTML(list);
     contentEl.innerHTML = listHTML(list);
   } else {
-    contentEl.innerHTML = scheduleHTML(list);
+    contentEl.innerHTML = calendarHTML(list);
   }
 }
 
@@ -145,17 +151,16 @@ function weekBarHTML(list) {
     }
   }
   items.sort((a, b) => a.d - b.d);
-  if (!items.length) return '<div class="week-bar empty-week">📅 今週の面談はありません</div>';
-  // 1件1行（長い名前・タスク名でも折り返しで欠けないように）
+  if (!items.length) return '<div class="week-bar empty-week">📅 今週のミーティングはありません</div>';
   const parts = items.map(({ s, m }) => {
     const undone = m.tasks.filter(t => !t.done);
     const prep = undone.length
       ? `<b class="warn">${escapeHtml(undone[0].label)}${undone.length > 1 ? ` ほか${undone.length - 1}件` : ''} 未</b>`
       : '<b class="ok">準備OK</b>';
-    return `<div class="week-item" data-open="${s.id}">` +
+    return `<div class="week-item" data-open="${s.id}" data-open-tab="meetings">` +
       `<span class="week-when">${fmtDT(m.datetime)}</span> ${escapeHtml(s.name)}（${prep}）</div>`;
   });
-  return `<div class="week-bar"><div class="week-head">📅 今週の面談 ${items.length}件</div>${parts.join('')}</div>`;
+  return `<div class="week-bar"><div class="week-head">📅 今週のミーティング ${items.length}件</div>${parts.join('')}</div>`;
 }
 
 /* ── 一覧ビュー ── */
@@ -168,16 +173,23 @@ function listHTML(list) {
   return `<div class="view-list">` + sortByUrgency(list).map(rowHTML).join('') + `</div>`;
 }
 
+function attrChip(s) {
+  if (!s.attribute) return '';
+  return `<span class="attr-chip">${escapeHtml(s.attribute)}</span>`;
+}
+
 function rowHTML(s) {
   const nm = nextMeetingOf(s);
   const approach = s.approach === 'referral'
     ? `紹介${s.referrer ? `: ${escapeHtml(s.referrer)}` : ''}` : '直アポ';
+  const kindIcon = s.kind === 'person' ? '👤' : '🏢';
   return `
-<div class="row sh-row" data-open="${s.id}">
+<div class="row sh-row" data-open="${s.id}" data-open-tab="info">
   <div class="row-main">
-    <div class="row-title">${escapeHtml(s.name)}<span class="sh-aff">${escapeHtml(s.affiliation || '')}</span></div>
+    <div class="row-title">${kindIcon} ${escapeHtml(s.name)}<span class="sh-aff">${escapeHtml(s.affiliation || '')}</span></div>
     <div class="row-sub">
       <span class="region-chip rg-${escapeHtml(s.region)}">${REGION_LABEL[s.region] || s.region}</span>
+      ${attrChip(s)}
       ${approach}${s.reason ? ` · ${escapeHtml(s.reason)}` : ''}
     </div>
   </div>
@@ -186,58 +198,112 @@ function rowHTML(s) {
   </div>
   <span class="status-badge st-${escapeHtml(s.status)}">${STATUS_LABEL[s.status] || s.status}</span>
   <span class="han-badge han-${escapeHtml(s.han)}">${escapeHtml(s.han || '?')}</span>
+  <div class="row-actions" onclick="event.stopPropagation()">
+    <button class="btn-icon" data-open="${s.id}" data-open-tab="info">👤 基本情報</button>
+    <button class="btn-icon" data-open="${s.id}" data-open-tab="meetings">🗓 ミーティング${s.meetings.length ? `(${s.meetings.length})` : ''}</button>
+  </div>
 </div>`;
 }
 
-/* ── スケジュールビュー ── */
-function scheduleHTML(list) {
+/* ── カレンダービュー（月表示） ── */
+function calendarHTML(list) {
+  const base = new Date();
+  base.setDate(1);
+  base.setHours(0, 0, 0, 0);
+  base.setMonth(base.getMonth() + calOffset);
+  const y = base.getFullYear(), mo = base.getMonth();
+
   const items = [];
-  for (const s of list) for (const m of s.meetings) items.push({ s, m, d: new Date(m.datetime) });
-  if (!items.length) return '<div class="notice">面談の予定はまだありません。ステークホルダーの詳細から追加できます。</div>';
-
-  const upcoming = items.filter(i => i.d >= todayStart()).sort((a, b) => a.d - b.d);
-  const past = items.filter(i => i.d < todayStart()).sort((a, b) => b.d - a.d);
-
-  let html = '';
-  let lastDate = '';
-  for (const { s, m, d } of upcoming) {
-    const dateKey = `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[d.getDay()]}）`;
-    if (dateKey !== lastDate) { html += `<div class="sched-date">${dateKey}</div>`; lastDate = dateKey; }
-    html += schedRowHTML(s, m, d, false);
+  for (const s of list) for (const m of s.meetings) {
+    const d = new Date(m.datetime);
+    if (!isNaN(d) && d.getFullYear() === y && d.getMonth() === mo) items.push({ s, m, d });
   }
-  if (!upcoming.length) html += '<div class="notice">これからの面談はありません。</div>';
-  if (past.length) {
-    html += `<div class="sched-past-head">過去の面談（${past.length}件）</div>`;
-    html += past.map(({ s, m, d }) => schedRowHTML(s, m, d, true)).join('');
+  items.sort((a, b) => a.d - b.d);
+  const byDay = {};
+  for (const it of items) (byDay[it.d.getDate()] ||= []).push(it);
+
+  const firstDow = (new Date(y, mo, 1).getDay() + 6) % 7;  // 月曜=0
+  const daysInMonth = new Date(y, mo + 1, 0).getDate();
+  const today = new Date();
+  const isThisMonth = today.getFullYear() === y && today.getMonth() === mo;
+
+  let cells = '';
+  for (let i = 0; i < firstDow; i++) cells += '<div class="cal-cell blank"></div>';
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dow = (firstDow + day - 1) % 7;
+    const chips = (byDay[day] || []).map(({ s, m, d }) =>
+      `<div class="cal-chip" data-open="${s.id}" data-open-tab="meetings" title="${escapeHtml(s.name)}">
+        ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} ${escapeHtml(s.name)}</div>`).join('');
+    cells += `<div class="cal-cell ${isThisMonth && day === today.getDate() ? 'today' : ''} ${dow >= 5 ? 'weekend' : ''}">
+      <div class="cal-day">${day}</div>${chips}</div>`;
   }
-  return html;
+
+  // カレンダー下: その月のミーティング一覧
+  let monthList = '';
+  if (items.length) {
+    monthList = `<div class="sched-month-head">この月のミーティング（${items.length}件）</div>` +
+      items.map(({ s, m, d }) => schedRowHTML(s, m, d)).join('');
+  } else {
+    monthList = '<div class="notice" style="margin-top:14px">この月のミーティングはありません。</div>';
+  }
+
+  return `
+<div class="cal-nav">
+  <button class="btn-icon" data-cal="-1">‹ 前月</button>
+  <span class="cal-title">${y}年${mo + 1}月</span>
+  <button class="btn-icon" data-cal="1">翌月 ›</button>
+  ${calOffset !== 0 ? '<button class="btn-icon" data-cal="0">今月へ</button>' : ''}
+</div>
+<div class="cal-grid">
+  ${['月', '火', '水', '木', '金', '土', '日'].map((w, i) =>
+    `<div class="cal-dow ${i >= 5 ? 'weekend' : ''}">${w}</div>`).join('')}
+  ${cells}
+</div>
+${monthList}`;
 }
 
-function schedRowHTML(s, m, d, isPast) {
-  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+function schedRowHTML(s, m, d) {
+  const isPast = d < todayStart();
+  const time = `${d.getMonth() + 1}/${d.getDate()}(${WEEKDAYS[d.getDay()]}) ` +
+    `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const loc = m.location_type === 'online'
     ? (m.meeting_url
         ? `💻 オンライン <a class="mt-open-url" href="${escapeHtml(m.meeting_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔗 開く</a>`
         : '💻 オンライン')
     : `📍 ${escapeHtml(m.location_detail || '対面')}`;
-  const dateStr = isPast ? `${d.getMonth() + 1}/${d.getDate()} ` : '';
   return `
-<div class="sched-row ${isPast ? 'past' : ''}" data-open="${s.id}">
-  <span class="sched-time">${dateStr}${time}</span>
-  <div class="sched-who">
-    ${escapeHtml(s.name)}<span class="sh-aff">${escapeHtml(s.affiliation || '')}</span>
-  </div>
+<div class="sched-row ${isPast ? 'past' : ''}" data-open="${s.id}" data-open-tab="meetings">
+  <span class="sched-time">${time}</span>
+  <div class="sched-who">${escapeHtml(s.name)}<span class="sh-aff">${escapeHtml(s.affiliation || '')}</span></div>
   <span class="sched-loc">${loc}</span>
-  ${isPast ? (m.minutes ? '<span class="prep ok">📝 議事録あり</span>' : '') : prepHTML(m.tasks)}
+  ${isPast ? ((m.minutes || '').trim() ? '<span class="prep ok">📝 議事録あり</span>' : '') : prepHTML(m.tasks)}
   <span class="han-badge han-${escapeHtml(s.han)}">${escapeHtml(s.han || '?')}</span>
 </div>`;
 }
 
 /* ══ 詳細 / 新規作成モーダル ════════════════════════════════════════ */
+function attrSelectHTML(current) {
+  const isPreset = PRESET_ATTRS.includes(current);
+  const custom = current && !isPreset;
+  return `
+    <select data-f="attribute_select">
+      <option value="" ${!current ? 'selected' : ''}>（未設定）</option>
+      ${PRESET_ATTRS.map(a => `<option value="${a}" ${current === a ? 'selected' : ''}>${a}</option>`).join('')}
+      <option value="__custom" ${custom ? 'selected' : ''}>その他（自由入力）</option>
+    </select>
+    ${custom ? `<label>属性（自由入力）</label><input data-f="attribute" value="${escapeHtml(current)}">` : ''}`;
+}
+
 function formHTML(s) {
   return `<div class="meta-form">
     <label>名前 *</label><input data-f="name" value="${escapeHtml(s.name || '')}">
     <label>所属・肩書き</label><input data-f="affiliation" value="${escapeHtml(s.affiliation || '')}">
+    <label>種別</label>
+    <select data-f="kind">
+      <option value="org" ${s.kind !== 'person' ? 'selected' : ''}>🏢 団体・組織</option>
+      <option value="person" ${s.kind === 'person' ? 'selected' : ''}>👤 個人</option>
+    </select>
+    <label>属性</label>${attrSelectHTML(s.attribute || '')}
     <label>班</label>
     <select data-f="han">${HANS.map(h =>
       `<option value="${h}" ${s.han === h ? 'selected' : ''}>${h}班</option>`).join('')}</select>
@@ -263,7 +329,7 @@ function openNew() {
   creating = true;
   detailId = null;
   draft = {
-    name: '', affiliation: '',
+    name: '', affiliation: '', kind: 'org', attribute: '',
     han: hanFilter !== 'all' ? hanFilter : 'A',
     region: regionFilter !== 'all' ? regionFilter : 'domestic',
     approach: 'direct', referrer: '', reason: '', contact: '',
@@ -285,9 +351,11 @@ function renderCreate() {
     </div>`;
 }
 
-function openDetail(id) {
+function openDetail(id, tab = 'info') {
   creating = false;
   detailId = id;
+  modalTab = tab;
+  addingMeeting = false;
   renderDetail();
   modalEl.hidden = false;
 }
@@ -300,6 +368,7 @@ function closeModal() {
 function renderDetail() {
   const s = findSh(detailId);
   if (!s) { closeModal(); return; }
+  const kindIcon = s.kind === 'person' ? '👤' : '🏢';
   modalBox.innerHTML = `
     <div class="detail-toprow">
       <span class="status-badge st-${escapeHtml(s.status)}">${STATUS_LABEL[s.status] || s.status}</span>
@@ -311,11 +380,18 @@ function renderDetail() {
       <button class="btn-icon danger" data-act="delete">🗑 削除</button>
       <button class="detail-close" data-act="close" title="閉じる">✕</button>
     </div>
-    <div class="sh-section first">
-      <h4>👤 基本情報</h4>
-      ${formHTML(s)}
+    <div class="detail-title">${kindIcon} ${escapeHtml(s.name)}
+      <span class="sh-aff">${escapeHtml(s.affiliation || '')}</span>${attrChip(s)}</div>
+    <div class="card-tabs" id="sh-tabs">
+      <button class="ctab ${modalTab === 'info' ? 'active' : ''}" data-shtab="info">👤 基本情報</button>
+      <button class="ctab ${modalTab === 'meetings' ? 'active' : ''}" data-shtab="meetings">🗓 ミーティング${s.meetings.length ? `（${s.meetings.length}）` : ''}</button>
     </div>
+    ${modalTab === 'info' ? infoPaneHTML(s) : meetingsPaneHTML(s)}`;
+}
 
+function infoPaneHTML(s) {
+  return `
+    ${formHTML(s)}
     <div class="sh-section">
       <h4>📌 接点の記録<span class="h4-note">（状態の自動判定に使われます）</span></h4>
       <div>${s.events.map(e => `
@@ -327,24 +403,29 @@ function renderDetail() {
         ${Object.entries(EVENT_LABEL).map(([k, v]) =>
           `<button class="btn-icon" data-add-event="${k}">${v}</button>`).join('')}
       </div>
-    </div>
-
-    <div class="sh-section">
-      <h4>🗓 面談</h4>
-      ${s.meetings.map(m => meetingCardHTML(m)).join('') ||
-        '<div class="empty-analysis" style="margin-bottom:10px">面談はまだありません</div>'}
-      <div class="meeting-add">
-        <input type="datetime-local" id="new-mt-dt">
-        <button class="btn-primary" data-act="add-meeting">＋ 面談を追加</button>
-      </div>
     </div>`;
 }
 
-const MINUTES_PLACEHOLDER = '日時：\n出席者：\n話したこと：\n決まったこと：\n次にやること：';
+function meetingsPaneHTML(s) {
+  const addForm = addingMeeting
+    ? `<div class="meeting-add">
+         <input type="datetime-local" id="new-mt-dt" autofocus>
+         <button class="btn-primary" data-act="confirm-add-meeting">追加する</button>
+         <button class="btn-plain" data-act="cancel-add-meeting">キャンセル</button>
+       </div>`
+    : `<button class="btn-primary" data-act="show-add-meeting">＋ ミーティングを追加</button>`;
+
+  const cards = s.meetings.length
+    ? s.meetings.map(m => meetingCardHTML(m)).join('')
+    : '<div class="notice" style="margin-bottom:12px">ミーティングの予定はまだありません。決まったら下のボタンから追加してください。</div>';
+
+  return `<div class="mt-pane">${cards}${addForm}</div>`;
+}
 
 function meetingCardHTML(m) {
   const isPast = new Date(m.datetime) < new Date();
   const online = m.location_type === 'online';
+  const hasMinutes = (m.minutes || '').trim();
   return `
 <div class="meeting-card ${isPast ? 'past' : ''}">
   <div class="mt-row">
@@ -353,7 +434,7 @@ function meetingCardHTML(m) {
       <option value="in_person" ${online ? '' : 'selected'}>📍 対面</option>
       <option value="online" ${online ? 'selected' : ''}>💻 オンライン</option>
     </select>
-    <button class="btn-icon danger mt-del" data-mid="${m.id}" title="この面談を削除">🗑</button>
+    <button class="btn-icon danger mt-del" data-mid="${m.id}" title="このミーティングを削除">🗑</button>
   </div>
   <div class="mt-row">
     ${online
@@ -361,6 +442,7 @@ function meetingCardHTML(m) {
          ${m.meeting_url ? `<a class="mt-open-url" href="${escapeHtml(m.meeting_url)}" target="_blank" rel="noopener">🔗 開く</a>` : ''}`
       : `<input class="mt-text mt-place" data-mid="${m.id}" placeholder="場所" value="${escapeHtml(m.location_detail || '')}">`}
   </div>
+  <div class="mt-guide">✅ ミーティングにあたって準備すべきことがあれば、ここでチェックリスト管理できます</div>
   <div class="mt-tasks">
     ${m.tasks.map(t => `
       <label class="task ${t.done ? 'done' : ''}">
@@ -370,11 +452,25 @@ function meetingCardHTML(m) {
       </label>`).join('')}
     <input class="task-new" data-mid="${m.id}" placeholder="＋ 準備タスクを追加（Enterで確定）">
   </div>
-  <button class="btn-icon minutes-toggle" data-mid="${m.id}">📝 議事録${(m.minutes || '').trim() ? '（記入あり）' : ''}</button>
-  <textarea class="minutes-ta" data-mid="${m.id}" ${openMinutes.has(m.id) ? '' : 'hidden'}
-    placeholder="${MINUTES_PLACEHOLDER}">${escapeHtml(m.minutes || '')}</textarea>
+  <button class="btn-icon minutes-toggle" data-mid="${m.id}">📝 議事録${hasMinutes ? '（記入あり）' : ''}<span class="minutes-note">ミーティング中のメモも、後からの記入もこちら</span></button>
+  <div class="minutes-wrap" ${openMinutes.has(m.id) ? '' : 'hidden'}>
+    <div class="mt-guide">話したこと・決まったこと・新たにわかったことなどを自由に記録してください</div>
+    <textarea class="minutes-ta" data-mid="${m.id}"></textarea>
+  </div>
 </div>`;
 }
+
+/* 議事録の値はHTML属性経由だと改行等が崩れるので、描画後にJSで流し込む */
+function fillMinutes() {
+  const s = findSh(detailId);
+  if (!s) return;
+  modalBox.querySelectorAll('.minutes-ta').forEach(ta => {
+    const m = s.meetings.find(x => x.id === ta.dataset.mid);
+    if (m && ta.value !== (m.minutes || '')) ta.value = m.minutes || '';
+  });
+}
+const _renderDetail = renderDetail;
+renderDetail = function () { _renderDetail(); fillMinutes(); };
 
 /* ══ 保存処理 ═══════════════════════════════════════════════════════ */
 const debounces = {};
@@ -387,13 +483,17 @@ async function patchStakeholder(id, fields) {
 }
 
 /* ══ イベント配線 ═══════════════════════════════════════════════════ */
-// 一覧・今週バー・スケジュール：クリックで詳細
 document.querySelector('main').addEventListener('click', e => {
+  const cal = e.target.closest('[data-cal]');
+  if (cal) {
+    calOffset = cal.dataset.cal === '0' ? 0 : calOffset + Number(cal.dataset.cal);
+    render();
+    return;
+  }
   const opener = e.target.closest('[data-open]');
-  if (opener) openDetail(opener.dataset.open);
+  if (opener) openDetail(opener.dataset.open, opener.dataset.openTab || 'info');
 });
 
-// ヘッダー
 document.getElementById('btn-add').addEventListener('click', openNew);
 document.getElementById('han-filters').addEventListener('click', e => {
   const btn = e.target.closest('.filter-btn');
@@ -422,6 +522,13 @@ document.getElementById('view-toggle').addEventListener('click', e => {
 // モーダル：クリック系（委譲）
 modalEl.addEventListener('click', async e => {
   if (e.target === modalEl) { closeModal(); return; }
+  const shtab = e.target.closest('[data-shtab]');
+  if (shtab) {
+    modalTab = shtab.dataset.shtab;
+    addingMeeting = false;
+    renderDetail();
+    return;
+  }
   const act = e.target.closest('[data-act]')?.dataset.act;
 
   if (act === 'close') { closeModal(); return; }
@@ -431,25 +538,29 @@ modalEl.addEventListener('click', async e => {
     const created = await api('POST', '/api/appt/stakeholders', draft);
     creating = false;
     detailId = created.id;
+    modalTab = 'info';
     await reload();
     showToast(`✅ ${created.name} さんを追加しました`);
     return;
   }
   if (act === 'delete') {
     const s = findSh(detailId);
-    if (!confirm(`「${s?.name || ''}」を削除しますか？\n面談・議事録・タスクもすべて消えます。`)) return;
+    if (!confirm(`「${s?.name || ''}」を削除しますか？\nミーティング・議事録・タスクもすべて消えます。`)) return;
     await api('DELETE', `/api/appt/stakeholders/${detailId}`);
     closeModal();
     await reload();
     showToast('削除しました');
     return;
   }
-  if (act === 'add-meeting') {
+  if (act === 'show-add-meeting') { addingMeeting = true; renderDetail(); return; }
+  if (act === 'cancel-add-meeting') { addingMeeting = false; renderDetail(); return; }
+  if (act === 'confirm-add-meeting') {
     const dt = document.getElementById('new-mt-dt').value;
-    if (!dt) { showToast('面談の日時を入力してください'); return; }
+    if (!dt) { showToast('ミーティングの日時を入力してください'); return; }
     await api('POST', `/api/appt/stakeholders/${detailId}/meetings`, { datetime: dt });
+    addingMeeting = false;
     await reload();
-    showToast('📅 面談を追加しました（定番の準備タスク3件入り）');
+    showToast('🗓 ミーティングを追加しました（定番の準備タスク3件入り）');
     return;
   }
 
@@ -469,7 +580,7 @@ modalEl.addEventListener('click', async e => {
   }
   const mtDel = e.target.closest('.mt-del');
   if (mtDel) {
-    if (!confirm('この面談を削除しますか？（議事録・タスクも消えます）')) return;
+    if (!confirm('このミーティングを削除しますか？（議事録・タスクも消えます）')) return;
     await api('DELETE', `/api/appt/meetings/${mtDel.dataset.mid}`);
     await reload();
     return;
@@ -493,28 +604,47 @@ modalEl.addEventListener('click', async e => {
 // モーダル：変更系（委譲）
 modalEl.addEventListener('change', async e => {
   const t = e.target;
-
-  // 基本情報フォームのselect（新規/編集共通）
   const f = t.dataset.f;
+
+  // 属性: プリセットselect（__custom選択で自由入力欄を出す）
+  if (f === 'attribute_select') {
+    const v = t.value;
+    if (creating) {
+      draft.attribute = v === '__custom' ? (draft.attribute && !PRESET_ATTRS.includes(draft.attribute) ? draft.attribute : '') : v;
+      renderCreate();
+      return;
+    }
+    if (v === '__custom') {
+      const s = findSh(detailId);
+      if (s && PRESET_ATTRS.includes(s.attribute)) s.attribute = '';
+      renderDetail();
+      const inp = modalBox.querySelector('input[data-f="attribute"]');
+      if (inp) inp.focus();
+      return;
+    }
+    await patchStakeholder(detailId, { attribute: v });
+    render();
+    renderDetail();
+    return;
+  }
+
   if (f && t.tagName === 'SELECT') {
     if (creating) {
       draft[f] = t.value;
-      if (f === 'approach') renderCreate();  // 紹介者欄の出し分け
+      if (f === 'approach') renderCreate();
       return;
     }
     await patchStakeholder(detailId, { [f]: t.value });
     render();
-    if (f === 'approach') renderDetail();
+    if (f === 'approach' || f === 'kind') renderDetail();
     return;
   }
-  // 状態の手動上書き
   if (t.id === 'st-ovr') {
     await patchStakeholder(detailId, { status_override: t.value });
     render();
     renderDetail();
     return;
   }
-  // 面談：日時・場所種別
   if (t.classList.contains('mt-dt')) {
     if (!t.value) return;
     await api('PATCH', `/api/appt/meetings/${t.dataset.mid}`, { datetime: t.value });
@@ -526,7 +656,6 @@ modalEl.addEventListener('change', async e => {
     await reload();
     return;
   }
-  // 準備タスクのチェック
   if (t.classList.contains('task-done')) {
     await api('PATCH', `/api/appt/tasks/${t.dataset.tid}`, { done: t.checked });
     await reload();
@@ -538,14 +667,14 @@ modalEl.addEventListener('change', async e => {
 modalEl.addEventListener('input', e => {
   const t = e.target;
   const f = t.dataset.f;
-  if (f && t.tagName !== 'SELECT') {
+  if (f && f !== 'attribute_select' && t.tagName !== 'SELECT') {
     if (creating) { draft[f] = t.value; return; }
     const s = findSh(detailId);
     if (s) s[f] = t.value;
     const id = detailId;
     debounces[`sh:${id}:${f}`] ||= debounce(async () => {
       await patchStakeholder(id, { [f]: findSh(id)?.[f] ?? '' });
-      render();  // 一覧の名前など反映（モーダルは触らない）
+      render();
     }, 600);
     debounces[`sh:${id}:${f}`]();
     return;
@@ -553,12 +682,11 @@ modalEl.addEventListener('input', e => {
   if (t.classList.contains('mt-url') || t.classList.contains('mt-place')) {
     const mid = t.dataset.mid;
     const field = t.classList.contains('mt-url') ? 'meeting_url' : 'location_detail';
-    const val = t.value;
     const s = findSh(detailId);
     const m = s?.meetings.find(x => x.id === mid);
-    if (m) m[field] = val;
+    if (m) m[field] = t.value;
     debounces[`mt:${mid}:${field}`] ||= debounce(async () => {
-      await api('PATCH', `/api/appt/meetings/${mid}`, { [field]: m ? m[field] : val });
+      await api('PATCH', `/api/appt/meetings/${mid}`, { [field]: m ? m[field] : t.value });
     }, 600);
     debounces[`mt:${mid}:${field}`]();
     return;
@@ -587,16 +715,15 @@ modalEl.addEventListener('keydown', async e => {
   }
 });
 
-// Esc
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !modalEl.hidden) closeModal();
 });
 
 /* ══ 起動 ═══════════════════════════════════════════════════════════ */
-// deep link: ?view=schedule でスケジュールビュー、?sh=<id> で詳細を直接開く
+// deep link: ?view=schedule でカレンダービュー、?sh=<id> で詳細を直接開く
 const _qs = new URLSearchParams(location.search);
 if (_qs.get('view') === 'schedule') view = 'schedule';
 reload().then(() => {
   const sh = _qs.get('sh');
-  if (sh && findSh(sh)) openDetail(sh);
+  if (sh && findSh(sh)) openDetail(sh, _qs.get('tab') === 'meetings' ? 'meetings' : 'info');
 });

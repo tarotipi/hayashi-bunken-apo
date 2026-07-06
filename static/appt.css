@@ -92,6 +92,38 @@ body.appt .btn-primary:hover { background: #6d28d9; }
 .meeting-add input { padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
   font-size: 13px; font-family: inherit; }
 
+/* ── 属性チップ ─────────────────────────────────── */
+.attr-chip { display: inline-block; background: #ede9fe; color: #5b21b6; padding: 1px 8px;
+  border-radius: 4px; font-size: 10.5px; font-weight: 600; margin-right: 6px;
+  vertical-align: middle; }
+
+/* ── ガイド文（タスク・議事録の説明） ───────────── */
+.mt-guide { font-size: 11px; color: #94a3b8; margin: 8px 0 4px; }
+.minutes-note { font-size: 10px; color: #94a3b8; margin-left: 8px; font-weight: 400; }
+.minutes-wrap { margin-top: 4px; }
+.mt-pane { padding-top: 4px; }
+
+/* ── 月カレンダー ───────────────────────────────── */
+.cal-nav { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.cal-title { font-size: 15px; font-weight: 700; color: #6d28d9; min-width: 110px; text-align: center; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px; }
+.cal-dow { text-align: center; font-size: 11px; color: var(--muted); font-weight: 700; padding: 2px 0; }
+.cal-dow.weekend { color: #b45309; }
+.cal-cell { min-height: 74px; border: 1px solid #f1f5f9; border-radius: 8px; padding: 4px;
+  font-size: 11px; overflow: hidden; }
+.cal-cell.blank { border: none; }
+.cal-cell.weekend { background: #fcfbf7; }
+.cal-cell.today { border-color: #7c3aed; background: #f5f3ff; }
+.cal-day { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 2px; }
+.cal-cell.today .cal-day { color: #6d28d9; }
+.cal-chip { background: #ede9fe; color: #4c1d95; border-radius: 5px; padding: 2px 5px;
+  margin-bottom: 2px; cursor: pointer; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; font-size: 10.5px; }
+.cal-chip:hover { background: #ddd6fe; }
+.sched-month-head { font-size: 13px; font-weight: 700; color: #6d28d9; margin: 18px 0 8px;
+  border-bottom: 1px solid #ddd6fe; padding-bottom: 4px; }
+
 /* ── スケジュールビュー ─────────────────────────── */
 .sched-date { font-size: 13px; font-weight: 700; color: #6d28d9; margin: 18px 0 8px;
   border-bottom: 1px solid #ddd6fe; padding-bottom: 4px; }

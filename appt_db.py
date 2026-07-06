@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS stakeholders (
   han            TEXT NOT NULL DEFAULT '',
   name           TEXT NOT NULL DEFAULT '',
   affiliation    TEXT DEFAULT '',
+  kind           TEXT NOT NULL DEFAULT 'org',         -- org（団体・組織） | person（個人）
+  attribute      TEXT DEFAULT '',                     -- 属性（学術関係者/NGO・NPO/企業/... 自由記述も可）
   region         TEXT NOT NULL DEFAULT 'domestic',   -- domestic | philippines
   approach       TEXT NOT NULL DEFAULT 'direct',      -- direct | referral
   referrer       TEXT DEFAULT '',
@@ -61,7 +63,13 @@ CREATE TABLE IF NOT EXISTS shared_links (
 );
 """
 
-DEFAULT_PREP_TASKS = ["質問票をつくる", "資料を送る", "日程を確定する"]
+DEFAULT_PREP_TASKS = ["質問事項を決定する", "資料を送る", "日程を確定する"]
+
+# 旧スキーマからの追加列
+_MIGRATIONS = {
+    "kind":      "ALTER TABLE stakeholders ADD COLUMN kind TEXT NOT NULL DEFAULT 'org'",
+    "attribute": "ALTER TABLE stakeholders ADD COLUMN attribute TEXT DEFAULT ''",
+}
 
 
 def _connect():
@@ -74,6 +82,11 @@ def _connect():
 def init():
     with _connect() as con:
         con.executescript(_SCHEMA)
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(stakeholders)")}
+        for col, ddl in _MIGRATIONS.items():
+            if col not in cols:
+                con.execute(ddl)
+                print(f"→ DB移行: stakeholders.{col} 列を追加しました")
 
 
 def _now_iso():
@@ -153,9 +166,10 @@ def insert_stakeholder(fields: dict) -> str:
     sid = _new_id()
     with _connect() as con:
         con.execute(
-            "INSERT INTO stakeholders (id, han, name, affiliation, region, approach,"
-            " referrer, reason, contact, added_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO stakeholders (id, han, name, affiliation, kind, attribute, region,"
+            " approach, referrer, reason, contact, added_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (sid, fields.get("han", ""), fields.get("name", ""), fields.get("affiliation", ""),
+             fields.get("kind", "org"), fields.get("attribute", ""),
              fields.get("region", "domestic"), fields.get("approach", "direct"),
              fields.get("referrer", ""), fields.get("reason", ""), fields.get("contact", ""),
              _now_iso()),
@@ -163,8 +177,8 @@ def insert_stakeholder(fields: dict) -> str:
     return sid
 
 
-_STAKEHOLDER_FIELDS = ("han", "name", "affiliation", "region", "approach",
-                       "referrer", "reason", "contact", "status_override")
+_STAKEHOLDER_FIELDS = ("han", "name", "affiliation", "kind", "attribute", "region",
+                       "approach", "referrer", "reason", "contact", "status_override")
 
 
 def update_stakeholder(sid, **fields):

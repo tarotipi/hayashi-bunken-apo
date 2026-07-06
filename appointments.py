@@ -18,6 +18,8 @@ class StakeholderIn(BaseModel):
     han: str = ""
     name: str
     affiliation: str = ""
+    kind: str = "org"             # org（団体・組織） | person（個人）
+    attribute: str = ""           # 属性（プリセット or 自由記述）
     region: str = "domestic"      # domestic | philippines
     approach: str = "direct"      # direct | referral
     referrer: str = ""
@@ -29,6 +31,8 @@ class StakeholderPatch(BaseModel):
     han: Optional[str] = None
     name: Optional[str] = None
     affiliation: Optional[str] = None
+    kind: Optional[str] = None
+    attribute: Optional[str] = None
     region: Optional[str] = None
     approach: Optional[str] = None
     referrer: Optional[str] = None
