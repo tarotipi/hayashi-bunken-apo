@@ -30,6 +30,8 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 | DBスキーマ・保存処理 | `db.py`（スキーマ変更時は papers.db のマイグレーションに注意） |
 | アポ管理のUI | `static/appt.js`・`static/appt.css`・`templates/appointments.html` |
 | アポ管理のAPI・ステータス判定 | `appointments.py`（/api/appt）・`appt_db.py` |
+| 班デザイン（名前/色/アイコン/カバー） | `static/teams.js`（両ページ共通・window.Teams）・`db.py teams`・`main.py /api/teams` |
+| 班の共有リンク | `static/links.js`・`appointments.py links_router`（/api/links） |
 
 ## アーキテクチャ要点（変えるときは影響先を確認）
 
@@ -47,7 +49,11 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 - **Gemini 2段階**: ①メタデータ+テーマ+要約（flash-lite→503時flashフォールバック）②残り8セクションをJSONLストリーム（flash、thinkingデフォルトON）。パーサは `raw_decode` ベース（モデルがJSON内に改行を入れるため行分割禁止）
 - **APIキー解決順**: `X-API-Key` ヘッダー > `GOOGLE_API_KEY` 環境変数。サーバーに保存しない
 - **DB**: sqlite3直（ORMなし）。meta/analysisはJSON TEXTカラム。起動時に papers.json 自動取込（初回）と引用フォーマット再生成（冪等）が走る
-- **引用フォーマットの正は「林光洋ゼミナール3年次論文執筆マニュアル.pdf」（フォルダ内）**。2026-07-06にCSL準拠からマニュアル準拠へ全面移行（本文中引用は英語文献も日本語約物で（Hirschman、1958年）形式、巻末jaは読点・年・「。」、enは本/報告書イタリック+出版地:出版社）。テスト期待値はマニュアルの例文そのもの。custom-style-*.cslは歴史的参照（もう使っていない）。言語は `analysis.language` →日本語文字ヒューリスティック。個人著者が無い場合は発行組織名を著者に使う（Unknown禁止・マニュアル例6）。source_typeに report（白書・報告書=イタリック/『』）あり
+- **引用フォーマットの正は「巻末参考文献について.pdf」（2026-04-13、最新レギュ）**。矛盾時は 最新レギュ > 2019マニュアル > 先輩実例 の順（ユーザー確認済み）。本文中: ja（斎藤、1995年）全角 / en (Ho, 2021) 半角・年なし。地の文（intext_sub）: 斎藤（1995年）/ Aniasco(2024)。巻末ja: 第X巻、Y号・末尾半角ピリオド・Web資料はURL前改行のパターン②。巻末en: Volume X, Issue Y・著者2人「A and B」・4人以上「A, B and C *et al.*」・(URL: Retrieved on 5 December 2025)。URL付き文献は reference_url（パターン②）も自動生成し引用タブで切替コピー。個人著者が無い場合は発行組織名（Unknown禁止）。custom-style-*.cslと2019マニュアルは歴史的参照
+- **リッチコピー**: main.js copyCitation が text/html（*〜*→<i>）+ text/plain（アスタリスク除去）を同時書き込み。引用系コピーは必ずこれを使う
+- **URLアップロードは入力URLを常に保存**（Geminiの推測urlで上書きしない）。外部取得はブラウザUA（sources.py `_HTTP`）。bot拒否(403)は `BlockedError`→PDF直アップロード案内
+- **班デザイン**: teams.js が起動時に `/api/teams` を読み CSS変数(--a等)と班名(フィルターチップ)を全体反映。特定班フィルター中は `#team-banner` にバナー。画像は `/team-assets/{han}_{icon|cover}.{ext}`。`?design=1` で設定モーダル直開き
+- **アポ**: 属性は kind(org/person)→attribute(プリセット+自由記述、attrCustomフラグで管理)。団体のみ people(担当者JSON)を表示。approach/referrer列は残置だが未使用。place列も後方互換で残置（UI/enrich/promptからは削除済み）
 - **AI補完**: POST `/api/papers/{id}/enrich`（Google検索グラウンディング・ユーザー起動）。空フィールドのみ埋め、低確信は `meta["_uncertain"]` に記録→フロントで控えめな「未確認」バッジ→手動編集で解除。9セクションのJSONスキーマは引き続き変更禁止
 - **アポ管理（/appointments）**: フィールドワークの人まわり管理。papers機能とは完全分離（appt_db.py / appointments.py / appt.js。既存ファイルへの変更はヘッダーのリンク1個とルート1個のみ）。Gemini不使用。
   - ステータスは事実から自動判定: 過去面談or議事録→面談済み / 未来面談→アポ確定 / 接点イベントあり→連絡中 / なし→未着手。`status_override`で手動上書き（""で自動に戻る）
