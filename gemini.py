@@ -143,7 +143,6 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
     "keywords": ["kw1", "kw2"],
     "source_type": "journal|book|chapter|report|webpage",
     "publisher": "出版社・発行組織（サイト運営組織を含め、必ず推定して入れる）",
-    "place": "出版地（本・報告書の場合。例: Tokyo, Washington, D.C.。不明ならnull）",
     "url": "https://... (webpage/reportの場合)",
     "summary_ja": "1〜2文の日本語要約（具体的に）"
   },
@@ -266,7 +265,7 @@ async def stream_sections(key: str, text: str):
 
 # ── メタデータのAI補完（Google検索グラウンディング） ──────────────────
 ENRICH_FIELDS = ("title", "authors", "year", "journal", "volume", "issue",
-                 "pages", "doi", "publisher", "place", "url", "source_type")
+                 "pages", "doi", "publisher", "url", "source_type")
 
 _ENRICH_PROMPT = '''以下の文献のメタデータで null（不明）のフィールドを、Google検索で調べて補完してください。
 

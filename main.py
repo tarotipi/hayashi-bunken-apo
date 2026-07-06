@@ -232,7 +232,7 @@ async def patch_paper(pid: str, request: Request):
     if "meta" in body and isinstance(body["meta"], dict):
         # メタデータの手動編集（不明項目の補完など）。部分マージ
         allowed = {"title", "authors", "year", "journal", "volume", "issue",
-                   "pages", "doi", "publisher", "place", "url", "source_type", "keywords"}
+                   "pages", "doi", "publisher", "url", "source_type", "keywords"}
         edited = {k for k in body["meta"] if k in allowed}
         merged = {**paper["meta"], **{k: v for k, v in body["meta"].items() if k in allowed}}
         # 手動で編集した項目は「未確認（AI補完）」マークを解除する
@@ -282,6 +282,8 @@ class UrlUpload(BaseModel):
 async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
     try:
         meta, text, pdf_bytes = await sources.resolve_url(body.url)
+    except sources.BlockedError as e:
+        return err(502, str(e))
     except Exception as e:
         return err(500, f"URLの取得に失敗しました: {e}")
 
@@ -300,10 +302,10 @@ async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
         except Exception as e:
             return err(500, gemini.error_message(e))
         meta = result.get("meta") or {}
-        if not meta.get("url"):  # Geminiが url: null を返すことがある
-            meta["url"] = body.url
         analysis = _stage1_analysis(result)
         tags = _stage1_tags(result)
+    # 入力URLを常に採用（Geminiの推測やCrossRefのリンクで上書きしない）
+    meta["url"] = body.url
 
     paper = new_paper(body.han, meta, analysis, tags=tags)
     db.insert_paper(paper)
@@ -369,8 +371,8 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes],
             meta = result.get("meta") or {}
             analysis = _stage1_analysis(result)
             tags = _stage1_tags(result)
-            if url and not meta.get("url"):
-                meta["url"] = url
+        if url:  # 入力URLを常に採用（Geminiの推測で上書きしない）
+            meta["url"] = url
 
         c = _citation_fields(meta, analysis)
         db.update_paper(pid, meta=meta, analysis=analysis, tags=tags, **c)

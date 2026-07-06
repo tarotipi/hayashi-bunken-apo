@@ -11,8 +11,18 @@ MAX_TEXT = 60000  # Geminiに渡す最大文字数（メタデータは冒頭に
 _ARXIV_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5}(?:v\d+)?)", re.I)
 _DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>]+)", re.I)
 
-_HTTP = dict(timeout=30.0, follow_redirects=True,
-             headers={"User-Agent": "paper-manager/0.1"})
+# 多くの学術サイト（files.eric.ed.gov・doaj・政府/大学等）はbotのUAを弾くため
+# ブラウザ相当のヘッダーで取得する
+_HTTP = dict(timeout=30.0, follow_redirects=True, headers={
+    "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"),
+    "Accept": "text/html,application/xhtml+xml,application/xml,application/pdf;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9,ja;q=0.8",
+})
+
+
+class BlockedError(Exception):
+    """サイトがbotアクセスをブロックしている（403等）"""
 
 
 # ── PDF ───────────────────────────────────────────────────────────────
@@ -161,7 +171,11 @@ async def fetch_url_general(url: str):
     """一般URLから (text, pdf_bytes or None)。PDF直リンクならバイト列も返す"""
     async with httpx.AsyncClient(**_HTTP) as client:
         res = await client.get(url)
-        res.raise_for_status()
+    if res.status_code in (401, 403, 429):
+        raise BlockedError(
+            "このサイトはbot（自動アクセス）をブロックしているため取得できませんでした。"
+            "お手数ですが、PDFをダウンロードして直接アップロードしてください。")
+    res.raise_for_status()
 
     ctype = res.headers.get("content-type", "")
     if "pdf" in ctype or url.lower().endswith(".pdf") or res.content[:4] == b"%PDF":

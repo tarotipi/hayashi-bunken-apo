@@ -310,7 +310,7 @@ const dd = v => v ? escapeHtml(String(v)) : UNKNOWN;
 
 const META_EDIT_FIELDS = [
   ['title', 'タイトル'], ['authors', '著者（カンマ区切り）'], ['year', '出版年'],
-  ['journal', '誌名'], ['publisher', '出版社・発行組織'], ['place', '出版地'],
+  ['journal', '誌名'], ['publisher', '出版社・発行組織'],
   ['volume', '巻'], ['issue', '号'],
   ['pages', 'ページ'], ['doi', 'DOI'], ['url', 'URL'],
 ];
@@ -334,6 +334,8 @@ function metaBlock(p) {
        <div class="meta-form-actions">
          <button class="btn-primary" data-action="meta-save" data-id="${p.id}">保存</button>
          <button class="btn-plain" data-action="meta-cancel">キャンセル</button>
+         <button class="btn-icon" data-action="enrich" data-id="${p.id}"
+           title="不明の項目をAIがGoogle検索で調べて補完します">${p._enriching ? '⏳ 調査中...' : '🔍 AIで不明を補完'}</button>
        </div>
       </div></div>`;
   }
@@ -342,7 +344,7 @@ function metaBlock(p) {
   const rows = [
     ['著者', (m.authors || []).join(', '), ['authors']],
     ['出版年', m.year, ['year']], ['誌名', m.journal, ['journal']],
-    ['出版社', m.publisher, ['publisher']], ['出版地', m.place, ['place']],
+    ['出版社', m.publisher, ['publisher']],
     ['巻 / 号', [m.volume, m.issue].filter(Boolean).join(' / '), ['volume', 'issue']],
     ['ページ', m.pages, ['pages']], ['DOI', m.doi, ['doi']],
     ['種別', m.source_type, ['source_type']], ['言語', a.language, []],
@@ -357,9 +359,7 @@ function metaBlock(p) {
   };
   return `<div class="section-block">
     <h4>メタデータ
-      <button class="btn-mini" data-action="meta-edit" title="不明の項目も手動で補完できます">✏️ 編集</button>
-      <button class="btn-mini" data-action="enrich" data-id="${p.id}"
-        title="不明の項目をAIがGoogle検索で調べて補完します">${p._enriching ? '⏳ 調査中...' : '🔍 AIで補完'}</button>
+      <button class="btn-mini" data-action="meta-edit" data-id="${p.id}" title="不明の項目を手動またはAIで補えます">✏️ 編集</button>
     </h4>
     <dl class="meta-table">` + rows.map(rowHTML2).join('') + `</dl></div>`;
 }
@@ -414,7 +414,7 @@ function fullView(p) {
       html += `<div class="skel"></div><div class="skel" style="width:80%"></div>`;
     } else if (p.has_pdf || m.url) {
       html += `<div class="empty-analysis">9セクション分析はまだありません。<br><br>
-        <button class="btn-primary" data-action="analyze" data-id="${p.id}">🔍 フル解析を実行</button></div>`;
+        <button class="btn-primary" data-action="analyze" data-id="${p.id}">🔍 詳細分析を生成</button></div>`;
     } else {
       html += `<div class="empty-analysis">9セクション分析はありません（解析元のPDF・URLが未保存の旧データ）。</div>`;
     }
@@ -868,10 +868,20 @@ function handleActionClick(e) {
     case 'restore':      restorePaper(id); break;
     case 'purge':        purgePaper(id); break;
     case 'analyze':      runAnalyze(id); break;
-    case 'enrich':       runEnrich(id); break;
-    case 'meta-edit':    metaEditing = true;  p && renderDetailBody(p, true); break;
-    case 'meta-cancel':  metaEditing = false; p ? renderDetailBody(p, true) : renderDetail(); break;
-    case 'meta-save':    saveMetaEdits(id); break;
+    case 'enrich':       runEnrich(id || detailId); break;
+    case 'meta-edit': {  // data-id を持たないので detailId を使う
+      metaEditing = true;
+      const dp = findPaper(detailId);
+      if (dp) renderDetailBody(dp, true);
+      break;
+    }
+    case 'meta-cancel': {
+      metaEditing = false;
+      const dp = findPaper(detailId);
+      if (dp) renderDetailBody(dp, true);
+      break;
+    }
+    case 'meta-save':    saveMetaEdits(id || detailId); break;
     case 'edit-tags': {
       const holder = document.getElementById('detail-tags');
       const cur = (findPaper(detailId)?.tags || []).join(', ');
