@@ -17,9 +17,10 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", Path(__file__).parent))
 DB_FILE = DATA_DIR / "papers.db"
 FILES_DIR = DATA_DIR / "files"    # アップロードされた元PDF
 THUMBS_DIR = DATA_DIR / "thumbs"  # 1ページ目サムネイル
+TEAM_DIR = DATA_DIR / "team-assets"  # 班のアイコン・カバー画像
 LEGACY_JSON = Path(__file__).parent / "papers.json"
 
-for _d in (DATA_DIR, FILES_DIR, THUMBS_DIR):
+for _d in (DATA_DIR, FILES_DIR, THUMBS_DIR, TEAM_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 _SCHEMA = """
@@ -163,3 +164,93 @@ def delete_paper(pid):
         con.execute("DELETE FROM papers WHERE id=?", (pid,))
     pdf_path(pid).unlink(missing_ok=True)
     thumb_path(pid).unlink(missing_ok=True)
+
+
+# ── 班のカスタマイズ（teams） ───────────────────────────────────────────
+_DEFAULT_TEAM_COLORS = {"A": "#3b82f6", "B": "#22c55e", "C": "#f97316", "D": "#a855f7"}
+
+_TEAMS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS teams (
+  han          TEXT PRIMARY KEY,
+  name         TEXT NOT NULL DEFAULT '',
+  header_color TEXT DEFAULT '',
+  icon_ext     TEXT DEFAULT '',
+  cover_ext    TEXT DEFAULT '',
+  cover_pos    INTEGER NOT NULL DEFAULT 50
+);
+"""
+
+
+def init_teams():
+    with _connect() as con:
+        con.execute(_TEAMS_SCHEMA)
+
+
+def team_asset_path(han: str, kind: str, ext: str) -> Path:
+    """kind: icon | cover"""
+    return TEAM_DIR / f"{han}_{kind}.{ext.lstrip('.')}"
+
+
+def _team_dict(row, han):
+    color = row["header_color"] or _DEFAULT_TEAM_COLORS.get(han, "#64748b")
+    return {
+        "han":          han,
+        "name":         row["name"] or f"{han}班",
+        "header_color": color,
+        "icon_ext":     row["icon_ext"] or "",
+        "cover_ext":    row["cover_ext"] or "",
+        "cover_pos":    row["cover_pos"] if row["cover_pos"] is not None else 50,
+    }
+
+
+def list_teams():
+    with _connect() as con:
+        rows = {r["han"]: r for r in con.execute("SELECT * FROM teams").fetchall()}
+    out = []
+    for han in ("A", "B", "C", "D"):
+        if han in rows:
+            out.append(_team_dict(rows[han], han))
+        else:
+            out.append({"han": han, "name": f"{han}班",
+                        "header_color": _DEFAULT_TEAM_COLORS[han],
+                        "icon_ext": "", "cover_ext": "", "cover_pos": 50})
+    return out
+
+
+def _ensure_team(con, han):
+    con.execute("INSERT OR IGNORE INTO teams (han, name, header_color) VALUES (?, '', '')", (han,))
+
+
+def update_team(han, **fields):
+    allowed = {"name", "header_color", "cover_pos", "icon_ext", "cover_ext"}
+    cols, vals = [], []
+    for k, v in fields.items():
+        if k in allowed:
+            cols.append(f"{k}=?")
+            vals.append(v)
+    if not cols:
+        return
+    vals.append(han)
+    with _connect() as con:
+        _ensure_team(con, han)
+        con.execute(f"UPDATE teams SET {', '.join(cols)} WHERE han=?", vals)
+
+
+def set_team_asset(han, kind, ext):
+    """kind: icon | cover。既存の別拡張子ファイルは消してから拡張子を記録"""
+    with _connect() as con:
+        _ensure_team(con, han)
+        old = con.execute(f"SELECT {kind}_ext FROM teams WHERE han=?", (han,)).fetchone()
+        old_ext = old[f"{kind}_ext"] if old else ""
+        if old_ext and old_ext != ext:
+            team_asset_path(han, kind, old_ext).unlink(missing_ok=True)
+        con.execute(f"UPDATE teams SET {kind}_ext=? WHERE han=?", (ext, han))
+
+
+def clear_team_asset(han, kind):
+    with _connect() as con:
+        _ensure_team(con, han)
+        row = con.execute(f"SELECT {kind}_ext FROM teams WHERE han=?", (han,)).fetchone()
+        if row and row[f"{kind}_ext"]:
+            team_asset_path(han, kind, row[f"{kind}_ext"]).unlink(missing_ok=True)
+        con.execute(f"UPDATE teams SET {kind}_ext='' WHERE han=?", (han,))

@@ -67,12 +67,14 @@ async def lifespan(app: FastAPI):
     db.init()
     _regenerate_citations()
     appt_db.init()
+    db.init_teams()
     yield
 
 
 app = FastAPI(title="paper-manager", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 app.mount("/thumbs", StaticFiles(directory=db.THUMBS_DIR), name="thumbs")
+app.mount("/team-assets", StaticFiles(directory=db.TEAM_DIR), name="team-assets")
 app.include_router(appointments_router)
 app.include_router(links_router)
 
@@ -497,6 +499,52 @@ async def enrich_paper(pid: str, x_api_key: Optional[str] = Header(None)):
                     **_citation_fields(meta, paper["analysis"], accessed=_added_date(paper)))
     return {"paper": db.get_paper(pid), "filled": filled,
             "uncertain": [u for u in uncertain if u in filled]}
+
+
+# ══ 班のカスタマイズ（デコレーション） ═══════════════════════════════════
+class TeamPatch(BaseModel):
+    name: Optional[str] = None
+    header_color: Optional[str] = None
+    cover_pos: Optional[int] = None
+
+
+_IMG_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+
+
+@app.get("/api/teams")
+def get_teams():
+    return db.list_teams()
+
+
+@app.patch("/api/teams/{han}")
+def patch_team(han: str, body: TeamPatch):
+    if han not in ("A", "B", "C", "D"):
+        return err(400, "班はA〜Dのいずれかです")
+    db.update_team(han, **{k: v for k, v in body.model_dump().items() if v is not None})
+    return db.list_teams()
+
+
+@app.post("/api/teams/{han}/{kind}")
+async def upload_team_asset(han: str, kind: str, image: UploadFile = File(...)):
+    if han not in ("A", "B", "C", "D") or kind not in ("icon", "cover"):
+        return err(400, "パラメータが不正です")
+    ext = _IMG_EXT.get(image.content_type or "")
+    if not ext:
+        return err(422, "PNG / JPEG / WebP の画像を選んでください")
+    data = await image.read()
+    if len(data) > 6 * 1024 * 1024:
+        return err(413, "画像は6MB以下にしてください")
+    await asyncio.to_thread(db.team_asset_path(han, kind, ext).write_bytes, data)
+    db.set_team_asset(han, kind, ext)
+    return db.list_teams()
+
+
+@app.delete("/api/teams/{han}/{kind}")
+def delete_team_asset(han: str, kind: str):
+    if han not in ("A", "B", "C", "D") or kind not in ("icon", "cover"):
+        return err(400, "パラメータが不正です")
+    db.clear_team_asset(han, kind)
+    return db.list_teams()
 
 
 if __name__ == "__main__":

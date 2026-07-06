@@ -17,6 +17,7 @@
   <button class="nav-item" id="btn-links" title="班の共有ドキュメント・スプレッドシート">🔗 共有リンク</button>
   <button class="nav-item" id="btn-trash">🗑 ゴミ箱</button>
   <div class="nav-sep"></div>
+  <button class="nav-item" id="btn-team-design" title="班ごとの名前・アイコン・カバー画像">🎨 班デザイン</button>
   <button class="nav-item" id="btn-settings" title="APIキー設定">⚙️ 設定</button>
 </aside>
 
@@ -82,6 +83,8 @@
     <div class="upload-status" id="upload-status"></div>
   </div>
 
+  <!-- 班バナー（特定班フィルター中のみ表示） -->
+  <div id="team-banner"></div>
   <!-- 一覧（リスト/ギャラリー） -->
   <div id="cards" class="view-list"></div>
 </main>
@@ -123,6 +126,7 @@
 
 <div id="toast"></div>
 
+<script src="/static/teams.js" defer></script>
 <script src="/static/main.js" defer></script>
 <script src="/static/links.js" defer></script>
 </body>

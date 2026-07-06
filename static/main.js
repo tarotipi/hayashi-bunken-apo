@@ -104,6 +104,13 @@ function renderAll() {
   document.getElementById('btn-trash').classList.toggle('active', trashMode);
   updateUploadGate();
 
+  // 特定班フィルター中は班バナーを表示
+  const bannerEl = document.getElementById('team-banner');
+  if (bannerEl) {
+    bannerEl.innerHTML = (!trashMode && window.Teams && ['A', 'B', 'C', 'D'].includes(currentHan))
+      ? window.Teams.bannerHTML(currentHan) : '';
+  }
+
   cardsEl.className = viewMode === 'gallery' ? 'view-gallery' : 'view-list';
   if (list.length === 0) {
     cardsEl.innerHTML = `<div class="empty">${trashMode ? 'ゴミ箱は空です。'
@@ -1072,3 +1079,5 @@ updateModeToggle();
 loadPapers().then(() => {
   if (!apiKey()) openSettings();
 });
+// 班デザインが変わったら再描画（班名・色・バナーを反映）
+if (window.Teams) window.Teams.onChange(() => renderAll());
