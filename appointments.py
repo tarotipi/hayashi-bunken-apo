@@ -21,9 +21,7 @@ class StakeholderIn(BaseModel):
     kind: str = "org"             # org（団体・組織） | person（個人）
     attribute: str = ""           # 属性（プリセット or 自由記述）
     region: str = "domestic"      # domestic | philippines
-    approach: str = "direct"      # direct | referral
-    referrer: str = ""
-    reason: str = ""
+    reason: str = ""              # 備考
     contact: str = ""
 
 
@@ -34,10 +32,9 @@ class StakeholderPatch(BaseModel):
     kind: Optional[str] = None
     attribute: Optional[str] = None
     region: Optional[str] = None
-    approach: Optional[str] = None
-    referrer: Optional[str] = None
     reason: Optional[str] = None
     contact: Optional[str] = None
+    people: Optional[list] = None   # 団体の担当者・主要人物 [{name, role, contact}]
     status_override: Optional[str] = None  # ""で自動判定に戻す
 
 

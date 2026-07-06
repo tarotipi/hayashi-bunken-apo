@@ -97,6 +97,15 @@ body.appt .btn-primary:hover { background: #6d28d9; }
   border-radius: 4px; font-size: 10.5px; font-weight: 600; margin-right: 6px;
   vertical-align: middle; }
 
+/* ── 団体の担当者・主要人物 ─────────────────────── */
+.person-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.person-row input { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px;
+  font-size: 12.5px; font-family: inherit; }
+.person-name { flex: 1 1 30%; min-width: 80px; }
+.person-role { flex: 1 1 28%; min-width: 80px; }
+.person-contact { flex: 1 1 34%; min-width: 90px; }
+.person-row input:focus { outline: none; border-color: #c4b5fd; }
+
 /* ── ガイド文（タスク・議事録の説明） ───────────── */
 .mt-guide { font-size: 11px; color: #94a3b8; margin: 8px 0 4px; }
 .minutes-note { font-size: 10px; color: #94a3b8; margin-left: 8px; font-weight: 400; }

@@ -6,6 +6,7 @@ db.py と同じ papers.db ファイル（DATA_DIR配下）に新テーブルを�
 """
 
 import datetime
+import json
 import sqlite3
 import uuid
 
@@ -20,10 +21,11 @@ CREATE TABLE IF NOT EXISTS stakeholders (
   kind           TEXT NOT NULL DEFAULT 'org',         -- org（団体・組織） | person（個人）
   attribute      TEXT DEFAULT '',                     -- 属性（学術関係者/NGO・NPO/企業/... 自由記述も可）
   region         TEXT NOT NULL DEFAULT 'domestic',   -- domestic | philippines
-  approach       TEXT NOT NULL DEFAULT 'direct',      -- direct | referral
-  referrer       TEXT DEFAULT '',
-  reason         TEXT DEFAULT '',
+  approach       TEXT NOT NULL DEFAULT 'direct',      -- (未使用・廃止) direct | referral
+  referrer       TEXT DEFAULT '',                     -- (未使用・廃止)
+  reason         TEXT DEFAULT '',                     -- 備考
   contact        TEXT DEFAULT '',
+  people         TEXT NOT NULL DEFAULT '[]',          -- 団体の担当者・主要人物 [{name, role, contact}]
   status_override TEXT,                               -- NULL=自動判定
   added_at       TEXT
 );
@@ -69,6 +71,7 @@ DEFAULT_PREP_TASKS = ["質問事項を決定する", "資料を送る", "日程�
 _MIGRATIONS = {
     "kind":      "ALTER TABLE stakeholders ADD COLUMN kind TEXT NOT NULL DEFAULT 'org'",
     "attribute": "ALTER TABLE stakeholders ADD COLUMN attribute TEXT DEFAULT ''",
+    "people":    "ALTER TABLE stakeholders ADD COLUMN people TEXT NOT NULL DEFAULT '[]'",
 }
 
 
@@ -126,6 +129,7 @@ def _next_meeting(meetings: list):
 # ── ステークホルダー ─────────────────────────────────────────────────────
 def _stakeholder_dict(row, meetings, events):
     d = dict(row)
+    d["people"] = json.loads(d.get("people") or "[]")
     d["status"] = compute_status(d, meetings, events)
     d["meetings"] = meetings
     d["events"] = events
@@ -178,7 +182,7 @@ def insert_stakeholder(fields: dict) -> str:
 
 
 _STAKEHOLDER_FIELDS = ("han", "name", "affiliation", "kind", "attribute", "region",
-                       "approach", "referrer", "reason", "contact", "status_override")
+                       "reason", "contact", "status_override")
 
 
 def update_stakeholder(sid, **fields):
@@ -187,6 +191,9 @@ def update_stakeholder(sid, **fields):
         if k in _STAKEHOLDER_FIELDS:
             cols.append(f"{k}=?")
             vals.append(v)
+        elif k == "people" and isinstance(v, list):
+            cols.append("people=?")
+            vals.append(json.dumps(v, ensure_ascii=False))
     if not cols:
         return
     vals.append(sid)

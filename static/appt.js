@@ -10,6 +10,7 @@ let modalTab = 'info';    // info（基本情報） | meetings（ミーティン
 let creating = false;     // 新規作成モード
 let draft = {};           // 新規作成フォームの値
 let addingMeeting = false;   // ミーティング追加フォームの表示中か
+let attrCustom = false;      // 属性の自由入力モード（明示管理。値からの導出はバグる）
 let calOffset = 0;           // カレンダーの表示月（今月からのオフセット）
 const openMinutes = new Set();  // 議事録を開いているミーティングid
 
@@ -128,7 +129,7 @@ function visibleStakeholders() {
 function render() {
   const list = visibleStakeholders();
   document.getElementById('count-label').textContent =
-    `${stakeholders.length}人` + (list.length !== stakeholders.length ? `（表示 ${list.length}）` : '');
+    `ステークホルダー ${stakeholders.length}件` + (list.length !== stakeholders.length ? `（表示 ${list.length}）` : '');
   document.querySelectorAll('#view-toggle [data-view]').forEach(b =>
     b.classList.toggle('active', b.dataset.view === view));
 
@@ -180,9 +181,8 @@ function attrChip(s) {
 
 function rowHTML(s) {
   const nm = nextMeetingOf(s);
-  const approach = s.approach === 'referral'
-    ? `紹介${s.referrer ? `: ${escapeHtml(s.referrer)}` : ''}` : '直アポ';
   const kindIcon = s.kind === 'person' ? '👤' : '🏢';
+  const people = (s.people || []).length ? ` · 👥 担当 ${s.people.length}名` : '';
   return `
 <div class="row sh-row" data-open="${s.id}" data-open-tab="info">
   <div class="row-main">
@@ -190,7 +190,7 @@ function rowHTML(s) {
     <div class="row-sub">
       <span class="region-chip rg-${escapeHtml(s.region)}">${REGION_LABEL[s.region] || s.region}</span>
       ${attrChip(s)}
-      ${approach}${s.reason ? ` · ${escapeHtml(s.reason)}` : ''}
+      ${s.reason ? escapeHtml(s.reason) : ''}${people}
     </div>
   </div>
   <div class="next-mt ${nm ? '' : 'none'}">
@@ -283,15 +283,14 @@ function schedRowHTML(s, m, d) {
 
 /* ══ 詳細 / 新規作成モーダル ════════════════════════════════════════ */
 function attrSelectHTML(current) {
-  const isPreset = PRESET_ATTRS.includes(current);
-  const custom = current && !isPreset;
+  const custom = attrCustom || (current && !PRESET_ATTRS.includes(current));
   return `
     <select data-f="attribute_select">
-      <option value="" ${!current ? 'selected' : ''}>（未設定）</option>
-      ${PRESET_ATTRS.map(a => `<option value="${a}" ${current === a ? 'selected' : ''}>${a}</option>`).join('')}
+      <option value="" ${!current && !custom ? 'selected' : ''}>（未設定）</option>
+      ${PRESET_ATTRS.map(a => `<option value="${a}" ${!custom && current === a ? 'selected' : ''}>${a}</option>`).join('')}
       <option value="__custom" ${custom ? 'selected' : ''}>その他（自由入力）</option>
     </select>
-    ${custom ? `<label>属性（自由入力）</label><input data-f="attribute" value="${escapeHtml(current)}">` : ''}`;
+    ${custom ? `<label>属性（自由入力）</label><input data-f="attribute" value="${escapeHtml(current)}" placeholder="例: 現地の卸業者">` : ''}`;
 }
 
 function formHTML(s) {
@@ -312,27 +311,38 @@ function formHTML(s) {
       <option value="domestic" ${s.region !== 'philippines' ? 'selected' : ''}>国内（渡航前に会う）</option>
       <option value="philippines" ${s.region === 'philippines' ? 'selected' : ''}>フィリピン（現地で会う）</option>
     </select>
-    <label>アプローチ</label>
-    <select data-f="approach">
-      <option value="direct" ${s.approach !== 'referral' ? 'selected' : ''}>直アポ</option>
-      <option value="referral" ${s.approach === 'referral' ? 'selected' : ''}>紹介</option>
-    </select>
-    ${s.approach === 'referral'
-      ? `<label>紹介者</label><input data-f="referrer" value="${escapeHtml(s.referrer || '')}">`
-      : ''}
-    <label>会いたい理由</label><textarea data-f="reason" class="memo" rows="2">${escapeHtml(s.reason || '')}</textarea>
+    <label>備考</label><textarea data-f="reason" class="memo" rows="2" placeholder="研究との関連・アプローチ方法など自由に">${escapeHtml(s.reason || '')}</textarea>
     <label>連絡先</label><input data-f="contact" value="${escapeHtml(s.contact || '')}" placeholder="メール / LINE など">
   </div>`;
+}
+
+/* 団体（org）のときだけ表示する担当者・主要人物セクション */
+function peopleSectionHTML(s) {
+  if (s.kind === 'person') return '';
+  const people = s.people || [];
+  return `
+    <div class="sh-section">
+      <h4>👥 担当者・主要人物<span class="h4-note">（この団体で窓口になってくれる人など）</span></h4>
+      ${people.map((pp, i) => `
+        <div class="person-row" data-pidx="${i}">
+          <input class="person-name" data-pidx="${i}" value="${escapeHtml(pp.name || '')}" placeholder="名前">
+          <input class="person-role" data-pidx="${i}" value="${escapeHtml(pp.role || '')}" placeholder="役割・肩書き">
+          <input class="person-contact" data-pidx="${i}" value="${escapeHtml(pp.contact || '')}" placeholder="連絡先">
+          <button class="btn-icon danger" data-person-del="${i}" title="削除">✕</button>
+        </div>`).join('')}
+      <button class="btn-icon" data-act="add-person">＋ 担当者を追加</button>
+    </div>`;
 }
 
 function openNew() {
   creating = true;
   detailId = null;
+  attrCustom = false;
   draft = {
     name: '', affiliation: '', kind: 'org', attribute: '',
     han: hanFilter !== 'all' ? hanFilter : 'A',
     region: regionFilter !== 'all' ? regionFilter : 'domestic',
-    approach: 'direct', referrer: '', reason: '', contact: '',
+    reason: '', contact: '',
   };
   renderCreate();
   modalEl.hidden = false;
@@ -356,6 +366,8 @@ function openDetail(id, tab = 'info') {
   detailId = id;
   modalTab = tab;
   addingMeeting = false;
+  const s = findSh(id);
+  attrCustom = !!(s && s.attribute && !PRESET_ATTRS.includes(s.attribute));
   renderDetail();
   modalEl.hidden = false;
 }
@@ -392,6 +404,7 @@ function renderDetail() {
 function infoPaneHTML(s) {
   return `
     ${formHTML(s)}
+    ${peopleSectionHTML(s)}
     <div class="sh-section">
       <h4>📌 接点の記録<span class="h4-note">（状態の自動判定に使われます）</span></h4>
       <div>${s.events.map(e => `
@@ -564,6 +577,27 @@ modalEl.addEventListener('click', async e => {
     return;
   }
 
+  if (act === 'add-person') {
+    const s = findSh(detailId);
+    if (!s) return;
+    s.people = [...(s.people || []), { name: '', role: '', contact: '' }];
+    await patchStakeholder(detailId, { people: s.people });
+    renderDetail();
+    // 追加した行の名前欄にフォーカス
+    const rows = modalBox.querySelectorAll('.person-row .person-name');
+    if (rows.length) rows[rows.length - 1].focus();
+    return;
+  }
+  const personDel = e.target.closest('[data-person-del]');
+  if (personDel) {
+    const s = findSh(detailId);
+    if (!s) return;
+    s.people = (s.people || []).filter((_, i) => i !== Number(personDel.dataset.personDel));
+    await patchStakeholder(detailId, { people: s.people });
+    renderDetail();
+    return;
+  }
+
   const addEv = e.target.closest('[data-add-event]');
   if (addEv) {
     const date = document.getElementById('ev-date').value || todayISO();
@@ -609,34 +643,33 @@ modalEl.addEventListener('change', async e => {
   // 属性: プリセットselect（__custom選択で自由入力欄を出す）
   if (f === 'attribute_select') {
     const v = t.value;
+    attrCustom = (v === '__custom');
+    const newAttr = attrCustom ? '' : v;  // 自由入力に切替時はいったん空に
     if (creating) {
-      draft.attribute = v === '__custom' ? (draft.attribute && !PRESET_ATTRS.includes(draft.attribute) ? draft.attribute : '') : v;
+      draft.attribute = newAttr;
       renderCreate();
-      return;
-    }
-    if (v === '__custom') {
+    } else {
       const s = findSh(detailId);
-      if (s && PRESET_ATTRS.includes(s.attribute)) s.attribute = '';
+      if (s) s.attribute = newAttr;
+      await patchStakeholder(detailId, { attribute: newAttr });
+      render();
       renderDetail();
+    }
+    if (attrCustom) {
       const inp = modalBox.querySelector('input[data-f="attribute"]');
       if (inp) inp.focus();
-      return;
     }
-    await patchStakeholder(detailId, { attribute: v });
-    render();
-    renderDetail();
     return;
   }
 
   if (f && t.tagName === 'SELECT') {
     if (creating) {
       draft[f] = t.value;
-      if (f === 'approach') renderCreate();
       return;
     }
     await patchStakeholder(detailId, { [f]: t.value });
     render();
-    if (f === 'approach' || f === 'kind') renderDetail();
+    if (f === 'kind') renderDetail();  // 団体↔個人で担当者セクションの表示が変わる
     return;
   }
   if (t.id === 'st-ovr') {
@@ -677,6 +710,22 @@ modalEl.addEventListener('input', e => {
       render();
     }, 600);
     debounces[`sh:${id}:${f}`]();
+    return;
+  }
+  // 団体の担当者フィールド
+  const personField = ['person-name', 'person-role', 'person-contact']
+    .find(c => t.classList.contains(c));
+  if (personField) {
+    const idx = Number(t.dataset.pidx);
+    const key = personField.replace('person-', '');
+    const s = findSh(detailId);
+    if (s && s.people[idx]) s.people[idx][key] = t.value;
+    const id = detailId;
+    debounces[`ppl:${id}`] ||= debounce(async () => {
+      await patchStakeholder(id, { people: findSh(id)?.people ?? [] });
+      render();
+    }, 600);
+    debounces[`ppl:${id}`]();
     return;
   }
   if (t.classList.contains('mt-url') || t.classList.contains('mt-place')) {
