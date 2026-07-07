@@ -1,8 +1,11 @@
 """入力ソース処理：PDFテキスト抽出・サムネイル / URL取得 / arXiv・CrossRefメタデータ取得"""
 
 import asyncio
+import ipaddress
 import re
+import socket
 import xml.etree.ElementTree as ET
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -23,6 +26,43 @@ _HTTP = dict(timeout=30.0, follow_redirects=True, headers={
 
 class BlockedError(Exception):
     """サイトがbotアクセスをブロックしている（403等）"""
+
+
+class UnsafeURLError(Exception):
+    """SSRF対策: ループバック/プライベート/リンクローカルなど内部ネットワークを
+    指すURLへのアクセスを拒否した"""
+
+
+def _is_public_host(hostname: str) -> bool:
+    """ホスト名が解決するIPが、すべて公開インターネット上のアドレスかを確認する。
+    デプロイ後にクラウドの内部メタデータ(169.254.169.254等)や社内ネットワークへの
+    プローブに悪用されないようにするための最小限のガード。"""
+    try:
+        infos = socket.getaddrinfo(hostname, None)
+    except socket.gaierror:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if (ip.is_private or ip.is_loopback or ip.is_link_local or
+                ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            return False
+    return True
+
+
+def _assert_safe_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise UnsafeURLError(f"{parsed.scheme}: 形式のURLは扱えません（http/httpsのみ対応）")
+    if not parsed.hostname:
+        raise UnsafeURLError("URLの形式が正しくありません")
+    if not _is_public_host(parsed.hostname):
+        raise UnsafeURLError(
+            "このURLは内部/プライベートネットワークを指しているため取得できません。")
 
 
 # ── PDF ───────────────────────────────────────────────────────────────
@@ -168,9 +208,25 @@ async def fetch_arxiv_pdf(arxiv_id: str):
 
 
 async def fetch_url_general(url: str):
-    """一般URLから (text, pdf_bytes or None)。PDF直リンクならバイト列も返す"""
-    async with httpx.AsyncClient(**_HTTP) as client:
-        res = await client.get(url)
+    """一般URLから (text, pdf_bytes or None)。PDF直リンクならバイト列も返す。
+
+    SSRF対策: リダイレクトを自動追従(follow_redirects)させると、外部の攻撃者が
+    用意したURLがサーバー内部/プライベートネットワークへリダイレクトすることで
+    最初のURLチェックを迂回できてしまう。そのため追従を無効化し、リダイレクト
+    先を1ホップごとに検証しながら手動でたどる。"""
+    _assert_safe_url(url)
+    async with httpx.AsyncClient(**{**_HTTP, "follow_redirects": False}) as client:
+        for _ in range(6):  # 通常のリダイレクト連鎖は数回以内に収まる
+            res = await client.get(url)
+            if res.status_code not in (301, 302, 303, 307, 308):
+                break
+            location = res.headers.get("location")
+            if not location:
+                break
+            url = urljoin(url, location)
+            _assert_safe_url(url)
+        else:
+            raise UnsafeURLError("リダイレクトが多すぎます")
     if res.status_code in (401, 403, 429):
         raise BlockedError(
             "このサイトはbot（自動アクセス）をブロックしているため取得できませんでした。"

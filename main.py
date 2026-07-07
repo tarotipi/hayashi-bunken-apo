@@ -7,6 +7,7 @@
 import asyncio
 import datetime
 import json
+import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -77,6 +78,22 @@ app.mount("/thumbs", StaticFiles(directory=db.THUMBS_DIR), name="thumbs")
 app.mount("/team-assets", StaticFiles(directory=db.TEAM_DIR), name="team-assets")
 app.include_router(appointments_router)
 app.include_router(links_router)
+
+
+# デプロイ後に「URLを知っていれば誰でも全データを読み書き・削除できてしまう」
+# ことへの対策。ACCESS_CODE環境変数を設定した場合のみ有効化されるオプトイン
+# 機能で、未設定なら従来通り（ローカル開発は何も変わらない）。
+# ログイン画面は作らず、班全体で共有する合言葉をブラウザに一度だけ保存する
+# 方式（APIキー設定と同じUX）にして、メンバーの手間を増やさない。
+ACCESS_CODE = os.environ.get("ACCESS_CODE", "").strip()
+
+
+@app.middleware("http")
+async def access_gate(request: Request, call_next):
+    if ACCESS_CODE and request.url.path.startswith("/api/"):
+        if request.headers.get("X-Access-Code", "") != ACCESS_CODE:
+            return err(401, "合言葉が正しくありません")
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -176,11 +193,15 @@ def get_paper(pid: str):
 @app.get("/api/papers/{pid}/pdf")
 def download_pdf(pid: str, dl: int = 0):
     """既定はブラウザ内表示（inline）。?dl=1 でダウンロード"""
+    # 先にDBで実在確認してからファイルパスを組み立てる（pidを直接パス構築に
+    # 使わないことで、素性の粗い文字列からのパス構築を避ける）
+    paper = db.get_paper(pid)
+    if not paper:
+        return err(404, "not found")
     path = db.pdf_path(pid)
     if not path.exists():
         return err(404, "この論文のPDFは保存されていません（URL登録または旧データ）")
-    paper = db.get_paper(pid)
-    title = ((paper or {}).get("meta") or {}).get("title") or pid
+    title = (paper.get("meta") or {}).get("title") or pid
     fname = "".join(c for c in title if c not in '\\/:*?"<>|')[:80] + ".pdf"
     if dl:
         return FileResponse(path, media_type="application/pdf", filename=fname)
@@ -284,6 +305,8 @@ class UrlUpload(BaseModel):
 async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
     try:
         meta, text, pdf_bytes = await sources.resolve_url(body.url)
+    except sources.UnsafeURLError as e:
+        return err(400, str(e))
     except sources.BlockedError as e:
         return err(502, str(e))
     except Exception as e:
