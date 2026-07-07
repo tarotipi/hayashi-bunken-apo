@@ -55,6 +55,7 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 - **班デザイン**: teams.js が起動時に `/api/teams` を読み CSS変数(--a等)と班名(フィルターチップ)を全体反映。特定班フィルター中は `#team-banner` にバナー。画像は `/team-assets/{han}_{icon|cover}.{ext}`。`?design=1` で設定モーダル直開き
 - **アポ**: 属性は kind(org/person)→attribute(プリセット+自由記述、attrCustomフラグで管理)。団体のみ people(担当者JSON)を表示。approach/referrer列は残置だが未使用。place列も後方互換で残置（UI/enrich/promptからは削除済み）
 - **組織著者の判定**: sources.pyがHTML取得時に<title>/h1/パンくず/ロゴaltを「ページの主体情報」として本文冒頭に付与し、sidebar/related/partner等のリンク集ブロックは除去してからGeminiに渡す。Geminiはauthors/publisherの組織名採用時にこの主体情報を最優先し、確信が持てなければ`uncertain_fields`を返す→`gemini.apply_uncertain()`が`meta._uncertain`へ反映（既存の未確認バッジ機構を再利用）。`gemini.sanitize_unknown()`がプロンプト違反で稀に返る文字通りの"Unknown"を除去し自動でuncertain化する安全策
+- **タイトルのサイト名分離**: `sources._split_title_sitename()`が`<title>`の「記事タイトル | サイト名」形式を`og:site_name`ヒント（無ければ「サイト名は末尾」慣習）で分離。h1があればそちらをtitleとして優先し、分離したサイト名は著者/出版社判定にも活用される
 - **AI補完**: POST `/api/papers/{id}/enrich`（Google検索グラウンディング・ユーザー起動）。空フィールドのみ埋め、低確信は `meta["_uncertain"]` に記録→フロントで控えめな「未確認」バッジ→手動編集で解除。9セクションのJSONスキーマは引き続き変更禁止
 - **アポ管理（/appointments）**: フィールドワークの人まわり管理。papers機能とは完全分離（appt_db.py / appointments.py / appt.js。既存ファイルへの変更はヘッダーのリンク1個とルート1個のみ）。Gemini不使用。
   - ステータスは事実から自動判定: 過去面談or議事録→面談済み / 未来面談→アポ確定 / 接点イベントあり→連絡中 / なし→未着手。`status_override`で手動上書き（""で自動に戻る）
