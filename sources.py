@@ -203,18 +203,72 @@ _NOISE_PATTERN = re.compile(
 )
 
 
+# <title>タグでページタイトルとサイト名をつなぐ定番の区切り文字
+# （" - " はタイトル自体に含まれることも多いため他より優先度を下げて最後に試す）
+_TITLE_SEPS = [" | ", " :: ", " » ", " — ", " – ", " - "]
+
+
+def _split_title_sitename(raw_title: str, site_name_hint: str = ""):
+    """<title>タグの「記事タイトル | サイト名」形式からサイト名部分を切り離す。
+    戻り値: (記事タイトルらしき部分, サイト名らしき部分 or "")
+    og:site_nameが取れていればそれを手がかりに正しい側を判定し、
+    無ければ「短い方をサイト名とみなす」ヒューリスティックで代用する。"""
+    raw_title = (raw_title or "").strip()
+    if not raw_title:
+        return "", ""
+
+    for sep in _TITLE_SEPS:
+        if sep not in raw_title:
+            continue
+        left, _, right = raw_title.rpartition(sep)
+        if not left or not right:
+            continue
+        left, right = left.strip(), right.strip()
+        if site_name_hint:
+            hint = site_name_hint.strip().lower()
+            if hint and hint in right.lower():
+                return left, right
+            if hint and hint in left.lower():
+                return right, left
+        # ヒントが無い/一致しない場合: 「記事タイトル | サイト名」（サイト名が末尾）が
+        # 圧倒的に多い慣習なのでそれを既定にする。ただし右側が長い説明文で左側が
+        # 短ければ「サイト名 - 記事タイトル」の逆順とみなす
+        if len(right) > 45 and len(left) <= 45:
+            return right, left
+        return left, right
+
+    return raw_title, ""
+
+
 def _extract_page_signals(soup) -> str:
     """<title>・見出し・パンくず・ロゴaltなど「このページの主体」を示す手がかりを、
     ノイズ除去前のsoupから抜き出す。組織著者判定でリンク集・提携先ロゴ群を
-    本体と誤認しないよう、Geminiへの入力冒頭に明示する。"""
+    本体と誤認しないよう、Geminiへの入力冒頭に明示する。
+    <title>は「記事タイトル | サイト名」形式が多いためサイト名を切り離し、
+    記事の見出し（h1等）が別途取れる場合はそちらを優先表示する。"""
     lines = []
 
-    if soup.title and soup.title.get_text(strip=True):
-        lines.append(f"タイトル: {soup.title.get_text(strip=True)}")
+    site_meta = soup.select_one('meta[property="og:site_name"]')
+    site_name_hint = site_meta.get("content", "").strip() if site_meta else ""
 
     h1 = soup.find("h1")
-    if h1 and h1.get_text(strip=True):
-        lines.append(f"見出し: {h1.get_text(strip=True)}")
+    h1_text = h1.get_text(strip=True) if h1 else ""
+
+    raw_title = soup.title.get_text(strip=True) if soup.title else ""
+    title_clean, site_name_guess = _split_title_sitename(raw_title, site_name_hint)
+    site_name = site_name_hint or site_name_guess
+
+    # 見出し(h1)が取れているならそちらを本文タイトルとして優先表示。
+    # <title>由来のタイトルは「サイト名を除いた版」を参考情報として併記する
+    if h1_text:
+        lines.append(f"見出し（記事タイトルはこちらを優先）: {h1_text}")
+        if title_clean and title_clean != h1_text:
+            lines.append(f"タイトルタグ（参考・サイト名除去済み）: {title_clean}")
+    elif title_clean:
+        lines.append(f"タイトル（サイト名を除去済み）: {title_clean}")
+
+    if site_name:
+        lines.append(f"サイト名/運営組織（推定）: {site_name}")
 
     crumb = soup.select_one(
         '[aria-label*="breadcrumb" i], .breadcrumb, .breadcrumbs, '
