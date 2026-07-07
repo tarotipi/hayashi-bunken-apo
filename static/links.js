@@ -10,6 +10,14 @@
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  /* href属性用: javascript:/data:等の実行可能スキームを弾く（許可: http/https/mailto） */
+  const safeHref = url => {
+    const u = String(url ?? '').trim();
+    if (/^(https?:|mailto:)/i.test(u)) return esc(u);
+    if (/^\/\//.test(u)) return esc('https:' + u);
+    if (u && !/^[a-z][a-z0-9+.-]*:/i.test(u)) return esc(u);
+    return '#';
+  };
 
   function toast(msg) {
     const t = document.getElementById('toast');
@@ -79,7 +87,7 @@
     return `
 <div class="link-row" data-id="${l.id}">
   <span class="han-badge han-${esc(l.han)}">${esc(l.han || '全')}</span>
-  <a class="link-label" href="${esc(l.url)}" target="_blank" rel="noopener"
+  <a class="link-label" href="${safeHref(l.url)}" target="_blank" rel="noopener"
      title="${esc(l.url)}">${linkIcon(l.url)} ${esc(l.label || '(名称未設定)')}</a>
   <button class="btn-mini" data-lk="edit" data-id="${l.id}" title="ラベル・URLを変更">✏️</button>
   <button class="btn-mini" data-lk="del" data-id="${l.id}" title="削除">✕</button>

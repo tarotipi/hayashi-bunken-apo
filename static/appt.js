@@ -32,6 +32,14 @@ function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 }
+/* href属性用: javascript:/data:等の実行可能スキームを弾く（許可: http/https/mailto） */
+function safeHref(url) {
+  const u = String(url ?? '').trim();
+  if (/^(https?:|mailto:)/i.test(u)) return escapeHtml(u);
+  if (/^\/\//.test(u)) return escapeHtml('https:' + u);
+  if (u && !/^[a-z][a-z0-9+.-]*:/i.test(u)) return escapeHtml(u);
+  return '#';
+}
 function debounce(fn, ms) {
   let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
@@ -268,7 +276,7 @@ function schedRowHTML(s, m, d) {
     `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const loc = m.location_type === 'online'
     ? (m.meeting_url
-        ? `💻 オンライン <a class="mt-open-url" href="${escapeHtml(m.meeting_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔗 開く</a>`
+        ? `💻 オンライン <a class="mt-open-url" href="${safeHref(m.meeting_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔗 開く</a>`
         : '💻 オンライン')
     : `📍 ${escapeHtml(m.location_detail || '対面')}`;
   return `
@@ -452,7 +460,7 @@ function meetingCardHTML(m) {
   <div class="mt-row">
     ${online
       ? `<input class="mt-text mt-url" data-mid="${m.id}" placeholder="ミーティングURL（Zoom / Meet など）" value="${escapeHtml(m.meeting_url || '')}">
-         ${m.meeting_url ? `<a class="mt-open-url" href="${escapeHtml(m.meeting_url)}" target="_blank" rel="noopener">🔗 開く</a>` : ''}`
+         ${m.meeting_url ? `<a class="mt-open-url" href="${safeHref(m.meeting_url)}" target="_blank" rel="noopener">🔗 開く</a>` : ''}`
       : `<input class="mt-text mt-place" data-mid="${m.id}" placeholder="場所" value="${escapeHtml(m.location_detail || '')}">`}
   </div>
   <div class="mt-guide">✅ ミーティングにあたって準備すべきことがあれば、ここでチェックリスト管理できます</div>

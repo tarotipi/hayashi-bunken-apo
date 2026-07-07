@@ -22,6 +22,16 @@ function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 }
+/* href属性に埋め込んで安全なURLか判定する。javascript:/data:等のスキームは
+   escapeHtmlだけでは防げず、クリック時にコード実行されてしまうため別途必須。
+   許可スキーム以外は "#" を返し、クリックしても何も起きないようにする */
+function safeHref(url) {
+  const u = String(url ?? '').trim();
+  if (/^(https?:|mailto:)/i.test(u)) return escapeHtml(u);
+  if (/^\/\//.test(u)) return escapeHtml('https:' + u);  // プロトコル相対URL
+  if (u && !/^[a-z][a-z0-9+.-]*:/i.test(u)) return escapeHtml(u);  // スキーム無しの相対/絶対パス
+  return '#';
+}
 function debounce(fn, ms) {
   let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
@@ -355,7 +365,7 @@ function metaBlock(p) {
     ['巻 / 号', [m.volume, m.issue].filter(Boolean).join(' / '), ['volume', 'issue']],
     ['ページ', m.pages, ['pages']], ['DOI', m.doi, ['doi']],
     ['種別', m.source_type, ['source_type']], ['言語', a.language, []],
-    ['URL', m.url ? `<a href="${escapeHtml(m.url)}" target="_blank" rel="noopener">${escapeHtml(m.url)}</a>` : null, ['url']],
+    ['URL', m.url ? `<a href="${safeHref(m.url)}" target="_blank" rel="noopener">${escapeHtml(m.url)}</a>` : null, ['url']],
   ];
   const rowHTML2 = ([k, v, keys]) => {
     let val = k === 'URL' && v ? v : dd(v);
