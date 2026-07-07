@@ -179,13 +179,15 @@ def _retrieved_en(d: datetime.date) -> str:
 # ── 巻末・パターン②（URLをもって参照するWeb資料） ─────────────────────
 def _pattern2_ja(author_part, m, accessed):
     ti = m.get("title") or ""
-    return (f"{author_part}、{_year_ja(m)}、「{ti}」\n"
+    head = "、".join(p for p in (author_part, _year_ja(m)) if p)
+    return (f"{head}、「{ti}」\n"
             f"（{m.get('url', '')}：{_retrieved_ja(accessed)}）")
 
 
 def _pattern2_en(author_part, m, accessed):
     ti = m.get("title") or ""
-    return (f'{author_part}, {_year_en(m)}, "{ti}"\n'
+    head = ", ".join(p for p in (author_part, _year_en(m)) if p)
+    return (f'{head}, "{ti}"\n'
             f"({m.get('url', '')}: {_retrieved_en(accessed)})")
 
 

@@ -184,10 +184,77 @@ async def fetch_url_general(url: str):
 
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(res.text, "html.parser")
-    for tag in soup(["script", "style", "nav", "footer", "header"]):
-        tag.decompose()
+
+    # ページの「主体」を示す手がかりは、本文除去より先に取っておく（headerタグ内にある場合があるため）
+    signals = _extract_page_signals(soup)
+    _strip_noise(soup)
+
     text = re.sub(r"\n{3,}", "\n\n", soup.get_text("\n")).strip()
+    if signals:
+        text = signals + "\n\n【本文】\n" + text
     return text[:MAX_TEXT], None
+
+
+# ── ページの主体情報の抽出（組織著者の誤判定対策） ───────────────────────
+_NOISE_PATTERN = re.compile(
+    r"sidebar|related|partner|sponsor|footer|banner|widget|share|social|"
+    r"cookie|subscribe|newsletter|comment|advert|promo",
+    re.I,
+)
+
+
+def _extract_page_signals(soup) -> str:
+    """<title>・見出し・パンくず・ロゴaltなど「このページの主体」を示す手がかりを、
+    ノイズ除去前のsoupから抜き出す。組織著者判定でリンク集・提携先ロゴ群を
+    本体と誤認しないよう、Geminiへの入力冒頭に明示する。"""
+    lines = []
+
+    if soup.title and soup.title.get_text(strip=True):
+        lines.append(f"タイトル: {soup.title.get_text(strip=True)}")
+
+    h1 = soup.find("h1")
+    if h1 and h1.get_text(strip=True):
+        lines.append(f"見出し: {h1.get_text(strip=True)}")
+
+    crumb = soup.select_one(
+        '[aria-label*="breadcrumb" i], .breadcrumb, .breadcrumbs, '
+        '[class*="breadcrumb" i], [itemtype*="BreadcrumbList" i]')
+    if crumb:
+        parts = [a.get_text(strip=True) for a in crumb.find_all("a") if a.get_text(strip=True)]
+        if parts:
+            lines.append(f"パンくず: {' > '.join(parts)}")
+
+    logo = soup.select_one(
+        'header img[alt], img[class*="logo" i][alt], img[id*="logo" i][alt]')
+    if logo and logo.get("alt", "").strip():
+        lines.append(f"ロゴ: {logo['alt'].strip()}")
+
+    if not lines:
+        return ""
+    return "【ページの主体情報（このページの発行元・著者の手がかり。下部のリンク集や" \
+           "提携先ロゴは主体ではないので著者候補にしないこと）】\n" + "\n".join(lines)
+
+
+def _strip_noise(soup) -> None:
+    """本文と無関係なノイズ（ナビ・フッター・サイドバー・リンク集）を除去"""
+    for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
+        tag.decompose()
+    for tag in soup.find_all(class_=_NOISE_PATTERN):
+        tag.decompose()
+    for tag in soup.find_all(id=_NOISE_PATTERN):
+        tag.decompose()
+    # リンクだけがずらっと並ぶ「リンク集」ブロック（関連機関・提携先など）を除去。
+    # 本文の段落中リンクは巻き込まない、大量リンクのブロック限定
+    for tag in list(soup.find_all(["ul", "ol", "div"])):
+        if tag.decomposed:
+            continue  # 親が既に除去済みで自分もツリーから外れている
+        links = tag.find_all("a")
+        if len(links) < 5:
+            continue
+        link_text_len = sum(len(a.get_text(strip=True)) for a in links)
+        total_text_len = len(tag.get_text(strip=True))
+        if total_text_len and link_text_len / total_text_len > 0.8:
+            tag.decompose()
 
 
 async def resolve_url(url: str):

@@ -205,8 +205,8 @@ async def upload(pdf: UploadFile = File(None), han: str = Form(""),
     except Exception as e:
         return err(500, gemini.error_message(e))
 
-    paper = new_paper(han, result.get("meta") or {}, _stage1_analysis(result),
-                      tags=_stage1_tags(result))
+    meta = gemini.apply_uncertain(result.get("meta") or {}, result)
+    paper = new_paper(han, meta, _stage1_analysis(result), tags=_stage1_tags(result))
     db.insert_paper(paper)
     await asyncio.to_thread(_store_pdf, paper["id"], data)
     return db.get_paper(paper["id"])
@@ -303,7 +303,7 @@ async def upload_url(body: UrlUpload, x_api_key: Optional[str] = Header(None)):
             result = await gemini.extract_meta(key, text)
         except Exception as e:
             return err(500, gemini.error_message(e))
-        meta = result.get("meta") or {}
+        meta = gemini.apply_uncertain(result.get("meta") or {}, result)
         analysis = _stage1_analysis(result)
         tags = _stage1_tags(result)
     # 入力URLを常に採用（Geminiの推測やCrossRefのリンクで上書きしない）
@@ -370,7 +370,7 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes],
             meta = pre_meta
         else:
             result = await gemini.extract_meta(key, text)
-            meta = result.get("meta") or {}
+            meta = gemini.apply_uncertain(result.get("meta") or {}, result)
             analysis = _stage1_analysis(result)
             tags = _stage1_tags(result)
         if url:  # 入力URLを常に採用（Geminiの推測で上書きしない）

@@ -146,6 +146,7 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
     "url": "https://... (webpage/reportの場合)",
     "summary_ja": "1〜2文の日本語要約（具体的に）"
   },
+  "uncertain_fields": ["組織名を著者に採用したが確信が持てない場合は \"authors\" をここに入れる。無ければ空配列"],
   "theme_oneword": "この文書のテーマを一言で（日本語）",
   "simple_summary": "小学生でもわかる200文字以内の日本語要約",
   "key_facts": ["文書の要点を箇条書きで3〜6個、日本語"],
@@ -158,7 +159,14 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
 
 不明な項目は null。
 source_type: 白書・年次報告書・調査レポート・データベースは report。雑誌論文は journal、本は book、本の一章は chapter、それ以外のWebページは webpage。
-authors: 個人著者が特定できない場合は、発行組織名を1件だけ入れる（例: "外務省"、"World Bank"、"Japan International Cooperation Agency"）。"Unknown" や空配列にしない。
+authors・publisher に組織名を入れる際は、いずれも文書冒頭の「ページの主体情報」
+（タイトル・見出し・パンくず・ロゴ）に現れる組織を最優先する。
+本文中に出てくる他機関へのリンク集・関連組織・提携先・スポンサー・協力団体の名前は、
+そのページ自体の発行元ではないので authors にも publisher にも採用しない。
+authors: 個人著者が特定できない場合は、上記の基準で判断した発行組織名を1件だけ入れる
+（例: "外務省"、"World Bank"、"Japan International Cooperation Agency"）。"Unknown" や空配列にしない。
+どの組織を著者・発行元にすべきか確信が持てない場合は、値を入れた上で uncertain_fields に
+"authors"（および該当すれば"publisher"）を追加すること。
 doc_kind: 学術論文・学術書はpaper、報道記事はnews、個人・技術ブログはblog、企業サイト・製品ページはcorporate、その他はother。
 key_facts: 全ての文書種別で必須。背景事実・主張（アーギュメント）・研究や記事の意義・根拠・分析手法・分析結果のうち、この文書に当てはまるものを端的に箇条書きで。
 各項目の長さは内容に応じて自由（一言で済むものは短く、説明が要るものは長く。全項目を同じ長さに揃えない）。
@@ -199,6 +207,37 @@ async def extract_meta(key: str, text: str) -> dict:
     if isinstance(data.get("meta"), dict):
         data["meta"]["source_type"] = _normalize_source_type(data["meta"].get("source_type"))
     return data
+
+
+_UNKNOWN_RE = re.compile(r"^unknown( organi[sz]ation)?$", re.I)
+
+
+def sanitize_unknown(meta: dict) -> list:
+    """プロンプトで禁止していても稀に返る"Unknown"文字列を除去する安全策。
+    除去が発生したフィールド名のリストを返す（呼び出し側でuncertain扱いにする）。"""
+    touched = []
+    authors = meta.get("authors") or []
+    cleaned = [a for a in authors if not _UNKNOWN_RE.match((a or "").strip())]
+    if len(cleaned) != len(authors):
+        meta["authors"] = cleaned
+        touched.append("authors")
+    if _UNKNOWN_RE.match((meta.get("publisher") or "").strip()):
+        meta["publisher"] = None
+        touched.append("publisher")
+    return touched
+
+
+def apply_uncertain(meta: dict, result: dict) -> dict:
+    """extract_metaの結果からuncertain_fields（例: 組織著者の自動判定に自信が
+    ないケース）をmeta["_uncertain"]に反映する。フロントの「未確認」バッジ
+    （メタデータ手動編集で解除される既存の仕組み）をそのまま再利用する。
+    "Unknown"の混入を除去した場合も、著者欄が空になったことが分かるよう
+    同様にuncertain扱いにする。"""
+    fields = [f for f in (result.get("uncertain_fields") or []) if f in ENRICH_FIELDS]
+    fields += sanitize_unknown(meta)
+    if fields:
+        meta["_uncertain"] = sorted(set(meta.get("_uncertain", [])) | set(fields))
+    return meta
 
 
 def _normalize_source_type(st) -> str:
