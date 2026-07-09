@@ -304,7 +304,6 @@ function attrSelectHTML(current) {
 function formHTML(s) {
   return `<div class="meta-form">
     <label>名前 *</label><input data-f="name" value="${escapeHtml(s.name || '')}">
-    <label>所属・肩書き</label><input data-f="affiliation" value="${escapeHtml(s.affiliation || '')}">
     <label>種別</label>
     <select data-f="kind">
       <option value="org" ${s.kind !== 'person' ? 'selected' : ''}>🏢 団体・組織</option>
