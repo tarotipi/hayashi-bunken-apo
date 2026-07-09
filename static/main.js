@@ -11,6 +11,7 @@ let viewMode = localStorage.getItem('view_mode') || 'list';
 let analysisMode = localStorage.getItem('analysis_mode') || 'full';  // full | light
 let detailId = null;
 let metaEditing = false;  // 詳細のメタデータ編集モード
+let citeEditing = false;  // 詳細の引用文字列編集モード（自由入力）
 
 const cardsEl  = document.getElementById('cards');
 const statusEl = document.getElementById('upload-status');
@@ -235,6 +236,7 @@ function currentTab() {
 async function openDetail(id) {
   detailId = id;
   metaEditing = false;
+  citeEditing = false;
   const modal = document.getElementById('detail-modal');
   modal.hidden = false;
   renderDetail();
@@ -247,6 +249,7 @@ async function openDetail(id) {
 function closeDetail() {
   detailId = null;
   metaEditing = false;
+  citeEditing = false;
   document.getElementById('detail-modal').hidden = true;
 }
 
@@ -291,7 +294,7 @@ function renderDetailTabs() {
 function renderDetailBody(p, force = false) {
   // メモ入力中のSSE再描画で入力を失わないようにガード
   const active = document.activeElement;
-  if (!force && active && active.classList.contains('memo')) return;
+  if (!force && active && (active.classList.contains('memo') || active.classList.contains('cite-textarea'))) return;
   const tab = currentTab();
   const body = document.getElementById('detail-body');
   body.innerHTML = tab === 'memo' ? memoView(p) : tab === 'full' ? fullView(p) : citeView(p);
@@ -449,8 +452,30 @@ function fullView(p) {
   return html;
 }
 
+const CITE_EDIT_FIELDS = [
+  ['intext',        '本文中引用（カッコ形式）', ''],
+  ['intext_sub',    '本文中引用（地の文）', '「〜によると、…」のように文頭で使う形'],
+  ['reference',     '参考文献リスト（標準）', ''],
+  ['reference_url', '参考文献リスト（URL版）', 'リンクで参照する場合の表記。空欄でも可'],
+];
+
 function citeView(p) {
-  let html = `
+  const manual = !!((p.meta || {})._citation_manual);
+  if (citeEditing) {
+    return CITE_EDIT_FIELDS.map(([key, label, hint]) => `
+      <div class="cite-label">${label}${hint ? `<span class="cite-note">${hint}</span>` : ''}</div>
+      <textarea class="cite-textarea" id="cite-edit-${key}" rows="2">${escapeHtml(p[key] || '')}</textarea>`
+    ).join('') + `
+      <div class="meta-form-actions" style="margin-top:8px">
+        <button class="btn-primary" data-action="cite-save" data-id="${p.id}">保存</button>
+        <button class="btn-plain" data-action="cite-cancel">キャンセル</button>
+      </div>`;
+  }
+  let html = `<div style="margin-bottom:8px">
+      ${manual ? '<span class="kind-chip">✏️ 手動入力済み</span> ' : ''}
+      <button class="btn-mini" data-action="cite-edit" data-id="${p.id}" title="引用文字列を自由に編集できます">✏️ 編集</button>
+      ${manual ? `<button class="btn-mini" data-action="cite-reset" data-id="${p.id}" title="編集前のメタデータから自動生成し直します">↺ 自動生成に戻す</button>` : ''}
+    </div>
     <div class="cite-label">本文中引用（カッコ形式）</div>
     <div class="cite-box"><span class="cite-text">${escapeHtml(p.intext || '—')}</span>
       <button class="btn-icon" data-action="copy-intext" data-id="${p.id}">📋</button></div>`;
@@ -600,6 +625,8 @@ function updateUploadGate() {
   const hidden = trashMode || currentHan === 'all';
   document.getElementById('drop-zone').style.display = hidden ? 'none' : '';
   if (!hidden) updateUploadHint();
+  // 手動追加はD班専用（A〜C班は使わないため）
+  document.getElementById('tab-manual').hidden = (currentHan !== 'D');
 }
 
 function requireUploadHan() {
@@ -821,6 +848,37 @@ async function saveMetaEdits(id) {
   showToast('メタデータを更新しました（引用も再生成）');
 }
 
+async function saveCiteEdits(id) {
+  const body = {};
+  for (const [key] of CITE_EDIT_FIELDS) {
+    const el = document.getElementById(`cite-edit-${key}`);
+    if (el) body[key] = el.value;
+  }
+  const updated = await patchPaper(id, body);
+  const p = findPaper(id);
+  if (p) Object.assign(p, {
+    intext: updated.intext, intext_sub: updated.intext_sub,
+    reference: updated.reference, reference_url: updated.reference_url, meta: updated.meta,
+  });
+  citeEditing = false;
+  refreshItem(p);
+  if (detailId === id) renderDetailBody(p, true);
+  showToast('参考文献を保存しました');
+}
+
+async function resetCiteEdits(id) {
+  if (!confirm('手動編集を破棄し、メタデータから自動生成し直しますか？')) return;
+  const updated = await patchPaper(id, { resetCitations: true });
+  const p = findPaper(id);
+  if (p) Object.assign(p, {
+    intext: updated.intext, intext_sub: updated.intext_sub,
+    reference: updated.reference, reference_url: updated.reference_url, meta: updated.meta,
+  });
+  refreshItem(p);
+  if (detailId === id) renderDetailBody(p, true);
+  showToast('自動生成に戻しました');
+}
+
 async function trashPaper(id) {
   await patchPaper(id, { trashed: true });
   const p = papers.find(x => x.id === id);
@@ -906,6 +964,55 @@ async function saveAndTestKey() {
   }
 }
 
+/* ══ 手動追加モーダル（D班専用） ═══════════════════════════════════════ */
+function openManualModal() {
+  if (currentHan !== 'D') { showToast('手動追加はD班のみ利用できます'); return; }
+  document.querySelectorAll('#manual-modal input').forEach(inp => inp.value = '');
+  document.getElementById('manual-source-type').value = 'book';
+  document.getElementById('manual-status').textContent = '';
+  document.getElementById('manual-modal').hidden = false;
+  document.getElementById('manual-title').focus();
+}
+function closeManualModal() { document.getElementById('manual-modal').hidden = true; }
+
+async function submitManualPaper() {
+  const title = document.getElementById('manual-title').value.trim();
+  if (!title) { showToast('タイトルは必須です'); document.getElementById('manual-title').focus(); return; }
+  const authors = document.getElementById('manual-authors').value
+    .split(/[,、]/).map(s => s.trim()).filter(Boolean);
+  const body = {
+    han: 'D',
+    title,
+    authors,
+    year: document.getElementById('manual-year').value.trim(),
+    source_type: document.getElementById('manual-source-type').value,
+    journal: document.getElementById('manual-journal').value.trim(),
+    publisher: document.getElementById('manual-publisher').value.trim(),
+    volume: document.getElementById('manual-volume').value.trim(),
+    issue: document.getElementById('manual-issue').value.trim(),
+    pages: document.getElementById('manual-pages').value.trim(),
+    url: document.getElementById('manual-url').value.trim(),
+  };
+  const st = document.getElementById('manual-status');
+  st.textContent = '⏳ 追加中...';
+  try {
+    const res = await fetch('/api/papers/manual', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const d = await res.json();
+    if (!res.ok) { st.textContent = `❌ ${d.error || '追加できませんでした'}`; return; }
+    papers.unshift(d);
+    closeManualModal();
+    renderAll();
+    localStorage.setItem('card_view', 'cite');
+    openDetail(d.id);
+    showToast('参考文献を追加しました。「引用」タブから自由に編集できます');
+  } catch (e) {
+    st.textContent = `❌ 通信エラー: ${e.message}`;
+  }
+}
+
 /* ══ イベント配線 ═══════════════════════════════════════════════════ */
 function handleActionClick(e) {
   const opener = e.target.closest('[data-open]');
@@ -940,6 +1047,20 @@ function handleActionClick(e) {
       break;
     }
     case 'meta-save':    saveMetaEdits(id || detailId); break;
+    case 'cite-edit': {
+      citeEditing = true;
+      const dp = findPaper(detailId);
+      if (dp) renderDetailBody(dp, true);
+      break;
+    }
+    case 'cite-cancel': {
+      citeEditing = false;
+      const dp = findPaper(detailId);
+      if (dp) renderDetailBody(dp, true);
+      break;
+    }
+    case 'cite-save':    saveCiteEdits(id || detailId); break;
+    case 'cite-reset':   resetCiteEdits(id || detailId); break;
     case 'edit-tags': {
       const holder = document.getElementById('detail-tags');
       const cur = (findPaper(detailId)?.tags || []).join(', ');
@@ -996,6 +1117,7 @@ detailModal.addEventListener('keydown', e => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (!detailModal.hidden) closeDetail();
+    else if (!document.getElementById('manual-modal').hidden) closeManualModal();
     else closeSettings();
   }
 });
@@ -1051,9 +1173,10 @@ document.getElementById('btn-trash').addEventListener('click', async () => {
   renderAll();
 });
 
-// アップロードタブ（PDF/URL）
+// アップロードタブ（PDF/URL/手動）
 document.querySelectorAll('.utab').forEach(tab => {
   tab.addEventListener('click', () => {
+    if (tab.dataset.mode === 'manual') { openManualModal(); return; }
     document.querySelectorAll('.utab').forEach(t => t.classList.remove('active'));
     tab.classList.add('active');
     const isPdf = tab.dataset.mode === 'pdf';
@@ -1061,6 +1184,11 @@ document.querySelectorAll('.utab').forEach(tab => {
     document.getElementById('pane-url').hidden = isPdf;
     updateUploadHint();
   });
+});
+document.getElementById('btn-manual-save').addEventListener('click', submitManualPaper);
+document.getElementById('btn-manual-close').addEventListener('click', closeManualModal);
+document.getElementById('manual-modal').addEventListener('click', e => {
+  if (e.target.id === 'manual-modal') closeManualModal();
 });
 
 // PDF選択・ドラッグ＆ドロップ

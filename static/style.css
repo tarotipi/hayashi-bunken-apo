@@ -263,9 +263,10 @@ main { max-width: 1080px; margin: 0 auto; padding: 18px 16px; }
 /* メモ3枠 */
 #detail-memos { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 12px; }
 .memo-label { font-size: 11.5px; color: var(--muted); margin: 8px 0 4px; font-weight: 600; }
-.memo { width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+.memo, .cite-textarea { width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 8px;
   font-size: 13px; resize: vertical; min-height: 48px; font-family: inherit; }
-.memo:focus { outline: none; border-color: #93c5fd; }
+.memo:focus, .cite-textarea:focus { outline: none; border-color: #93c5fd; }
+.cite-textarea { margin-bottom: 4px; }
 .memo-hint { font-size: 10.5px; color: #94a3b8; margin-top: 4px; }
 .error-banner { background: #fef2f2; border: 1px solid #fca5a5; color: #b91c1c; font-size: 12px;
   border-radius: 8px; padding: 8px 12px; margin: 10px 0; }

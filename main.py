@@ -53,8 +53,8 @@ def _regenerate_citations():
     """引用フォーマット変更を既存データに反映（起動時・冪等）"""
     changed = 0
     for p in db.list_papers():
-        if not p["meta"]:
-            continue
+        if not p["meta"] or p["meta"].get("_citation_manual"):
+            continue  # 手動で編集した引用文字列は自動再生成で上書きしない
         c = _citation_fields(p["meta"], p["analysis"], accessed=_added_date(p))
         if any(c[k] != p.get(k) for k in c):
             db.update_paper(p["id"], **c)
@@ -136,11 +136,17 @@ async def validation_error(request: Request, exc: RequestValidationError):
 
 
 def new_paper(han: str, meta: Optional[dict] = None, analysis: Optional[dict] = None,
-              status: str = "done", tags: Optional[list] = None) -> dict:
+              status: str = "done", tags: Optional[list] = None,
+              citation_overrides: Optional[dict] = None) -> dict:
     meta = meta or {}
     analysis = analysis or {}
     c = _citation_fields(meta, analysis) if meta else {
         "intext": "", "intext_sub": "", "reference": "", "reference_url": ""}
+    if citation_overrides:
+        # 手動で参考文献テキストを指定した場合は自動生成を上書きし、
+        # 以後の再生成（han変更・起動時等）でも上書きされないようフラグを立てる
+        meta = {**meta, "_citation_manual": True}
+        c = {**c, **{k: v for k, v in citation_overrides.items() if v}}
     return {
         "id":        str(uuid.uuid4()),
         "han":       han,
@@ -233,6 +239,43 @@ async def upload(pdf: UploadFile = File(None), han: str = Form(""),
     return db.get_paper(paper["id"])
 
 
+class ManualPaper(BaseModel):
+    """PDF/URLもGemini解析も無い手動追加（先輩の論文など）。D班限定"""
+    han: str
+    title: str
+    authors: Optional[list] = None
+    year: Optional[str] = None
+    source_type: Optional[str] = None
+    journal: Optional[str] = None
+    publisher: Optional[str] = None
+    volume: Optional[str] = None
+    issue: Optional[str] = None
+    pages: Optional[str] = None
+    url: Optional[str] = None
+    doi: Optional[str] = None
+
+
+@app.post("/api/papers/manual")
+def create_manual_paper(body: ManualPaper):
+    if body.han != "D":
+        return err(400, "手動追加はD班のみ利用できます")
+    title = (body.title or "").strip()
+    if not title:
+        return err(400, "タイトルは必須です")
+
+    meta = {"title": title, "source_type": (body.source_type or "book")}
+    for k in ("year", "journal", "publisher", "volume", "issue", "pages", "url", "doi"):
+        v = (getattr(body, k, None) or "").strip()
+        if v:
+            meta[k] = v
+    if body.authors:
+        meta["authors"] = [a.strip() for a in body.authors if a and a.strip()]
+
+    paper = new_paper(body.han, meta, {}, tags=[])
+    db.insert_paper(paper)
+    return db.get_paper(paper["id"])
+
+
 # 論文の色マーカー許可色（フロントのパレットと厳密一致。style属性に流すため必ず検証）
 _MARKERS = {"#ef4444", "#f97316", "#eab308", "#22c55e", "#3b82f6", "#a855f7"}
 
@@ -274,8 +317,25 @@ async def patch_paper(pid: str, request: Request):
         fields["meta"] = paper["meta"] = merged
     if "han" in body:
         fields["han"] = body["han"]
-    if "meta" in fields or "han" in body:
-        # メタデータ・班の変更時は引用文字列を再生成
+
+    _CITATION_KEYS = ("reference", "reference_url", "intext", "intext_sub")
+    manual_citation = any(k in body for k in _CITATION_KEYS)
+    if manual_citation:
+        # 引用文字列の直接編集（自由入力）。以後の自動再生成で上書きされないようフラグを立てる
+        for k in _CITATION_KEYS:
+            if k in body:
+                fields[k] = str(body[k] or "")
+        fields["meta"] = paper["meta"] = {**paper["meta"], "_citation_manual": True}
+
+    if body.get("resetCitations"):
+        # 手動編集を破棄し、メタデータから自動生成し直す
+        fields["meta"] = paper["meta"] = {k: v for k, v in paper["meta"].items()
+                                          if k != "_citation_manual"}
+        fields.update(_citation_fields(paper["meta"], paper["analysis"],
+                                       accessed=_added_date(paper)))
+    elif (("meta" in fields or "han" in body)
+          and not paper["meta"].get("_citation_manual")):
+        # メタデータ・班の変更時は引用文字列を再生成（手動編集済みなら上書きしない）
         fields.update(_citation_fields(paper["meta"], paper["analysis"],
                                        accessed=_added_date(paper)))
     if fields:

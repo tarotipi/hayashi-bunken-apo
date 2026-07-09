@@ -67,6 +67,7 @@
     <div class="upload-tabs">
       <button class="utab active" data-mode="pdf">📄 PDF</button>
       <button class="utab" data-mode="url">🔗 URL</button>
+      <button class="utab" data-mode="manual" id="tab-manual" hidden title="先輩の論文などPDF/URLが無い文献をD班のみ追加できます">✏️ 手動</button>
     </div>
     <div class="upload-row">
       <div class="view-toggle" id="mode-toggle" title="解析モード">
@@ -123,6 +124,39 @@
       <span id="key-status"></span>
       <button class="btn-primary" id="btn-key-save">保存して接続テスト</button>
       <button class="btn-plain" id="btn-modal-close">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<!-- 手動追加モーダル（D班専用: 先輩の論文などPDF/URLが無い文献用） -->
+<div class="modal-overlay" id="manual-modal" hidden>
+  <div class="modal">
+    <h2>✏️ 参考文献を手動追加</h2>
+    <p class="modal-hint">PDF/URLが無い文献（先輩の論文など）をD班のみ追加できます。参考文献の文字列は追加後に詳細の「引用」タブから自由に編集できます。</p>
+    <div class="meta-form">
+      <label>タイトル *</label><input id="manual-title">
+      <label>著者（カンマ区切り）</label><input id="manual-authors" placeholder="例: 山田 太郎, 田中 花子">
+      <label>出版年</label><input id="manual-year">
+      <label>種別</label>
+      <select id="manual-source-type">
+        <option value="book">book（本・論文集）</option>
+        <option value="journal">journal（雑誌論文）</option>
+        <option value="report">report（報告書）</option>
+        <option value="chapter">chapter（本の一章）</option>
+        <option value="conference">conference（会議録）</option>
+        <option value="webpage">webpage（Webページ）</option>
+      </select>
+      <label>誌名</label><input id="manual-journal">
+      <label>出版社・発行組織</label><input id="manual-publisher">
+      <label>巻</label><input id="manual-volume">
+      <label>号</label><input id="manual-issue">
+      <label>ページ</label><input id="manual-pages">
+      <label>URL</label><input id="manual-url">
+      <div class="meta-form-actions">
+        <span id="manual-status"></span>
+        <button class="btn-primary" id="btn-manual-save">追加</button>
+        <button class="btn-plain" id="btn-manual-close">キャンセル</button>
+      </div>
     </div>
   </div>
 </div>
