@@ -570,6 +570,67 @@ def delete_team_asset(han: str, kind: str):
     return db.list_teams()
 
 
+# ══ バックアップ（エクスポート / インポート） ═══════════════════════════
+# 論文の分析結果（Gemini解析＝再取得にコスト大）を失わずローカル↔本番で運ぶための
+# 手段。PDF/画像バイナリとアポ管理データは対象外（分析・引用・メモ・共有リンク・
+# 班設定は保持）。移行・バックアップ・deploy→修正→再deployの往復に使う。
+BACKUP_VERSION = 1
+
+
+@app.get("/api/export")
+def export_data():
+    """現在使っている論文（ゴミ箱は除外）・共有リンク・班設定をJSON1本で返す。
+    ゴミ箱は「破棄済み」なので移行・バックアップの対象にしない。"""
+    return {
+        "version": BACKUP_VERSION,
+        "exported_at": datetime.datetime.now().isoformat(),
+        "papers": db.list_papers(),
+        "links": appt_db.list_links(),
+        "teams": db.list_teams(),
+    }
+
+
+@app.post("/api/import")
+async def import_data(request: Request):
+    """エクスポートJSONを投入。既存idはスキップ（冪等）。PDF実体は移さないため
+    has_pdfは実ファイルの有無で再判定する。"""
+    try:
+        data = await request.json()
+    except Exception:
+        return err(400, "JSONの形式が正しくありません")
+    if not isinstance(data, dict) or "papers" not in data:
+        return err(422, "バックアップファイルの形式が正しくありません")
+
+    added, skipped = 0, 0
+    for p in data.get("papers") or []:
+        pid = p.get("id")
+        if not pid or db.get_paper(pid):
+            skipped += 1
+            continue
+        p = {**p, "has_pdf": db.pdf_path(pid).exists()}
+        db.insert_paper(p)
+        if p.get("deleted_at"):  # ゴミ箱状態を復元（insert_paperはdeleted_atを扱わない）
+            db.update_paper(pid, deleted_at=p["deleted_at"])
+        added += 1
+
+    existing_links = {(l["han"], l["label"], l["url"]) for l in appt_db.list_links()}
+    link_added = 0
+    for l in data.get("links") or []:
+        key = (l.get("han", ""), l.get("label", ""), l.get("url", ""))
+        if key in existing_links or not l.get("url"):
+            continue
+        appt_db.insert_link(*key)
+        link_added += 1
+
+    for t in data.get("teams") or []:
+        if t.get("han") in ("A", "B", "C", "D"):
+            db.update_team(t["han"], name=t.get("name", ""),
+                           header_color=t.get("header_color", ""),
+                           cover_pos=t.get("cover_pos", 50))
+
+    return {"added": added, "skipped": skipped, "links_added": link_added}
+
+
 if __name__ == "__main__":
     import uvicorn
     print("→ http://localhost:5050 を開いてください")
