@@ -233,6 +233,10 @@ async def upload(pdf: UploadFile = File(None), han: str = Form(""),
     return db.get_paper(paper["id"])
 
 
+# 論文の色マーカー許可色（フロントのパレットと厳密一致。style属性に流すため必ず検証）
+_MARKERS = {"#ef4444", "#f97316", "#eab308", "#22c55e", "#3b82f6", "#a855f7"}
+
+
 @app.patch("/api/papers/{pid}")
 async def patch_paper(pid: str, request: Request):
     try:
@@ -250,6 +254,9 @@ async def patch_paper(pid: str, request: Request):
         fields["notes"] = {**paper["notes"], **body["notes"]}  # 部分更新
     if "tags" in body and isinstance(body["tags"], list):
         fields["tags"] = [str(t) for t in body["tags"] if str(t).strip()]
+    if "marker" in body:
+        # 許可色のみ受け付け、それ以外（クリア含む）は空に落とす
+        fields["marker"] = body["marker"] if body["marker"] in _MARKERS else ""
     if "trashed" in body:
         db.set_trashed(pid, bool(body["trashed"]))
     if "meta" in body and isinstance(body["meta"], dict):

@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS papers (
   memo       TEXT DEFAULT '',
   notes      TEXT NOT NULL DEFAULT '{}',
   tags       TEXT NOT NULL DEFAULT '[]',
+  marker     TEXT DEFAULT '',
   status     TEXT DEFAULT 'done',
   has_pdf    INTEGER NOT NULL DEFAULT 0,
   deleted_at TEXT,
@@ -51,6 +52,7 @@ _MIGRATIONS = {
     "tags":       "ALTER TABLE papers ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
     "intext_sub":    "ALTER TABLE papers ADD COLUMN intext_sub TEXT DEFAULT ''",
     "reference_url": "ALTER TABLE papers ADD COLUMN reference_url TEXT DEFAULT ''",
+    "marker":        "ALTER TABLE papers ADD COLUMN marker TEXT DEFAULT ''",
 }
 
 
@@ -107,6 +109,7 @@ def _to_dict(row):
         "memo":       row["memo"],
         "notes":      json.loads(row["notes"] or "{}"),
         "tags":       json.loads(row["tags"] or "[]"),
+        "marker":     row["marker"] or "",
         "status":     row["status"],
         "has_pdf":    bool(row["has_pdf"]),
         "deleted_at": row["deleted_at"],

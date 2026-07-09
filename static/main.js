@@ -16,6 +16,7 @@ const cardsEl  = document.getElementById('cards');
 const statusEl = document.getElementById('upload-status');
 const HANS = ['A', 'B', 'C', 'D'];
 const KIND_LABELS = { news: '📰 ニュース記事', blog: '✍️ ブログ', corporate: '🏢 企業・団体サイト', other: '🌐 Webページ' };
+const MARKERS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#a855f7'];  // サーバの許可色と一致
 
 /* ══ ユーティリティ ═════════════════════════════════════════════════ */
 function escapeHtml(s) {
@@ -154,6 +155,12 @@ function tagChips(p) {
   return (p.tags || []).slice(0, 2).map(t => `<span class="tag-chip">${hl(t)}</span>`).join('');
 }
 
+function markerHTML(p) {
+  const c = p.marker || '';
+  return `<button class="marker-dot ${c ? 'on' : ''}" data-action="marker" data-id="${p.id}"
+    style="${c ? `--mk:${escapeHtml(c)}` : ''}" title="色マーカー"></button>`;
+}
+
 function statusChip(p) {
   if (p._analyzing || p.status === 'processing') return '<span class="processing-chip">解析中</span>';
   if (p.status === 'error') return '<span class="error-chip" title="解析に失敗しました">❌</span>';
@@ -167,6 +174,7 @@ function actionsHTML(p) {
       <button class="btn-icon danger" data-action="purge" data-id="${p.id}">完全削除</button>`;
   }
   return `
+    ${markerHTML(p)}
     <button class="btn-icon" data-action="copy-intext" data-id="${p.id}" title="本文中引用をコピー">📋 引用</button>
     <button class="btn-icon" data-action="copy-ref" data-id="${p.id}" title="参考文献をコピー">📑 文献</button>
     <button class="btn-icon danger" data-action="trash" data-id="${p.id}" title="ゴミ箱へ移動">🗑</button>`;
@@ -177,7 +185,8 @@ function rowHTML(p) {
   const authors = (m.authors || []).slice(0, 3).join(', ') + ((m.authors || []).length > 3 ? ', et al.' : '');
   const sub = [authors, m.journal, m.year ? `(${m.year})` : ''].filter(Boolean).join(' · ');
   return `
-<div class="row ${p.status === 'error' ? 'error' : ''}" id="item-${p.id}">
+<div class="row ${p.status === 'error' ? 'error' : ''} ${p.marker ? 'has-marker' : ''}" id="item-${p.id}"
+  style="${p.marker ? `--mk:${escapeHtml(p.marker)}` : ''}">
   ${thumbHTML(p, 'row-thumb')}
   <div class="row-main">
     <div class="row-title" data-open="${p.id}">${m.title ? hl(m.title) : (p.status === 'processing' ? '解析中...' : 'タイトル不明')}</div>
@@ -192,7 +201,8 @@ function rowHTML(p) {
 function tileHTML(p) {
   const m = p.meta || {};
   return `
-<div class="tile ${p.status === 'error' ? 'error' : ''}" id="item-${p.id}">
+<div class="tile ${p.status === 'error' ? 'error' : ''} ${p.marker ? 'has-marker' : ''}" id="item-${p.id}"
+  style="${p.marker ? `--mk:${escapeHtml(p.marker)}` : ''}">
   ${thumbHTML(p, 'tile-thumb')}
   <div class="tile-body">
     <div class="tile-top">
@@ -763,6 +773,36 @@ async function saveTags(id, raw) {
   if (detailId === id) renderDetailHead(p);
 }
 
+async function saveMarker(id, color) {
+  const updated = await patchPaper(id, { marker: color });
+  const p = findPaper(id);
+  if (p) p.marker = updated.marker || '';
+  refreshItem(p);
+}
+
+/* マーカーのパレットをボタン近傍にポップ表示（プリセット6色＋クリア） */
+function openMarkerPalette(btn, id) {
+  document.querySelector('.marker-pop')?.remove();
+  const p = findPaper(id);
+  const pop = document.createElement('div');
+  pop.className = 'marker-pop';
+  pop.innerHTML = MARKERS.map(c =>
+    `<button class="marker-swatch ${p && p.marker === c ? 'sel' : ''}" data-c="${c}"
+      style="--mk:${c}" title="${c}"></button>`).join('') +
+    `<button class="marker-swatch clear" data-c="" title="クリア">✕</button>`;
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect();
+  pop.style.top = `${window.scrollY + r.bottom + 4}px`;
+  pop.style.left = `${window.scrollX + Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)}px`;
+  const close = () => { pop.remove(); document.removeEventListener('click', onDoc, true); };
+  const onDoc = (e) => {
+    const sw = e.target.closest('.marker-swatch');
+    if (sw && pop.contains(sw)) { e.preventDefault(); saveMarker(id, sw.dataset.c); close(); return; }
+    if (!pop.contains(e.target)) close();
+  };
+  setTimeout(() => document.addEventListener('click', onDoc, true), 0);
+}
+
 async function saveMetaEdits(id) {
   const meta = {};
   document.querySelectorAll('#detail-body [data-meta-key]').forEach(inp => {
@@ -880,6 +920,7 @@ function handleActionClick(e) {
     case 'copy-intext-sub': p && copyCitation(p.intext_sub || '', btn, `${p.intext_sub}（地の文形式）をコピーしました`); break;
     case 'copy-ref':     p && copyCitation(p.reference || '', btn, '参考文献（標準）をコピーしました'); break;
     case 'copy-ref-url': p && copyCitation(p.reference_url || '', btn, '参考文献（URL版）をコピーしました'); break;
+    case 'marker':       btn && id && openMarkerPalette(btn, id); break;
     case 'copy-summary': p && copyToClipboard((p.analysis || {}).simple_summary || (p.meta || {}).summary_ja || '', btn, '要約をコピーしました'); break;
     case 'trash':        trashPaper(id); break;
     case 'restore':      restorePaper(id); break;

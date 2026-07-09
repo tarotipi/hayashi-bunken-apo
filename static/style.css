@@ -157,6 +157,23 @@ main { max-width: 1080px; margin: 0 auto; padding: 18px 16px; }
 .btn-icon.danger { border-color: #fca5a5; color: #ef4444; }
 .btn-icon.danger:hover { background: #fee2e2; }
 
+/* ── 色マーカー ─────────────────────────────── */
+.marker-dot { width: 16px; height: 16px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 1.5px solid #cbd5e1; background: #fff; flex-shrink: 0; transition: transform .1s; }
+.marker-dot.on { background: var(--mk); border-color: var(--mk); }
+.marker-dot:hover { transform: scale(1.15); }
+.row.has-marker { border-left: 4px solid var(--mk); }
+.tile.has-marker { border-left: 4px solid var(--mk); }
+.marker-pop { position: absolute; z-index: 200; display: flex; gap: 6px; padding: 8px;
+  background: #fff; border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .16); }
+.marker-swatch { width: 22px; height: 22px; border-radius: 50%; cursor: pointer;
+  border: 2px solid transparent; background: var(--mk); padding: 0; transition: transform .1s; }
+.marker-swatch:hover { transform: scale(1.15); }
+.marker-swatch.sel { border-color: #1e293b; }
+.marker-swatch.clear { background: #f1f5f9; color: var(--muted); font-size: 11px;
+  display: flex; align-items: center; justify-content: center; border-color: var(--border); }
+
 /* スケルトン */
 .skel { background: #e2e8f0; border-radius: 4px; height: 12px; margin: 6px 0;
   animation: pulse 1.2s ease-in-out infinite; }
