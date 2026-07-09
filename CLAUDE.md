@@ -1,6 +1,19 @@
 # paper-manager
 
-林ゼミ（中央大学経済学部・開発経済学）の論文管理Webアプリ。PDF/URLを入れるとGeminiがメタデータ＋9セクション分析を自動生成。A〜D班のメンバーが各自のAPIキーで利用。仕様の原本は `project_v2.md`（低精度モデル製のため、実装が正。乖離はこのファイルと git log を信じる）。
+林ゼミ（中央大学経済学部・開発経済学）の論文管理Webアプリ。PDF/URLを入れるとGeminiがメタデータ＋9セクション分析を自動生成。A〜D班のメンバーが各自のAPIキーで利用。仕様の原本は `project_v2.md`（低精度モデル製のため、実装が正。乖離はこのファイルと git log を信じる）。**GitHub `tarotipi/hayashi-bunken-apo`（Public）に連携済み・Railway自動デプロイ済み**（mainへpushで本番反映）。
+
+## ⚠️ 絶対に守る不変条件（変更前に必ず読む）
+
+これを破ると本番が壊れる/情報が漏れる。低コストで安全に作業するための固定ルール：
+
+1. **機密をコミットしない**：リポジトリは**Public**。`.env`・`papers.db`・APIキー・`ACCESS_CODE`の実値をコード/コミットに絶対に含めない（全て`.gitignore`済み or 環境変数）。新規の秘密情報も同様。
+2. **APIエラー形式は `{"error": "..."}` 固定**（`err()`を使う）。FastAPI既定の`{"detail":...}`にしない。フロントが`data.error`を読む。
+3. **SSEイベント順**（`/api/upload/stream`）：`paper_created → (pdf) → meta → summary → section×8 → done`／失敗時`error`。順序・名前を変えない。
+4. **引用ルールの正は `巻末参考文献について.pdf`（2026-04-13）**。変更したら必ず `scripts/test_citations.py` を更新して実行。CSLファイルや2019マニュアルは歴史的参照（使わない）。
+5. **セキュリティ3点を新規コードでも踏襲**：href生成は`safeHref()`（http/https/mailto以外を無効化）／外部URL取得は`sources._assert_safe_url()`（内部IP拒否・リダイレクト再検証）／`ACCESS_CODE`環境変数があれば`access_gate`ミドルウェアで`/api/*`を保護。
+6. **変更後は必ず全テスト**：`bash scripts/smoke.sh` ＋ `scripts/test_citations.py` ＋ `scripts/test_sources.py` ＋ `node scripts/`相当のアポlogic（あれば）。全緑を確認してからコミット。
+7. **自分が作ったテストデータは消す**（ユーザーの実データ17件+は消さない。テスト論文はidをファイルに控えてから削除）。
+8. **既存の挙動・API・UIを勝手に作り直さない**。ユーザー要望の範囲だけ最小変更。
 
 ## 起動・確認コマンド
 
