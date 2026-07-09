@@ -134,6 +134,46 @@ check("WebページはURL版なし（標準が既にパターン②）",
 check("URLなしはURL版なし",
       fmt_reference_url({**jm, "authors": ["Ho, P. M."]}, "en", D), None)
 
+# ── 回帰: URL有無で書式が反転しないこと（同一report文献） ──
+print("== 回帰: report ±URL の書式一致 ==")
+gasp = {"authors": ["Gasperini, Lavinia"], "year": "2003",
+        "title": "Education for rural people: a crucial factor for sustainable development",
+        "publisher": "Food and Agriculture Organization of the United Nations (FAO)",
+        "source_type": "report"}
+check("report URL無し（本型にせず引用符＋出版社）",
+      fmt_reference(gasp, "en", D),
+      'Gasperini, L., 2003, "Education for rural people: a crucial factor for sustainable development," '
+      "Food and Agriculture Organization of the United Nations (FAO).")
+check("report URL有り（パターン②・本文書式は上と一致）",
+      fmt_reference({**gasp, "url": "https://www.fao.org/4/j0243m/j0243m02.pdf"}, "en", D),
+      'Gasperini, L., 2003, "Education for rural people: a crucial factor for sustainable development"\n'
+      "(https://www.fao.org/4/j0243m/j0243m02.pdf: Retrieved on 5 December 2025)")
+check("report URL無し ja（『』にせず「」＋出版社）",
+      fmt_reference({"authors": ["田中 太郎"], "year": "2022", "title": "地域開発報告",
+                     "publisher": "開発研究所", "source_type": "report"}, "ja", D),
+      "田中太郎、2022年、「地域開発報告」、開発研究所.")
+check("webpage URL無しは (None:...) を出さない",
+      fmt_reference({"year": "2023", "title": "Methods Fact Sheet",
+                     "source_type": "webpage"}, "en", D),
+      '2023, "Methods Fact Sheet".')
+
+# ── 回帰: 組織/個人の判定（フルネーム誤判定の防止） ──
+print("== 回帰: 組織/個人判定 ==")
+check("個人3語（カンマ無し）はイニシャル化",
+      fmt_reference({"authors": ["Marie Mea Aniasco"], "year": "2024", "title": "ALS Study",
+                     "publisher": "DepEd", "source_type": "report"}, "en", D),
+      'Aniasco, M. M., 2024, "ALS Study," DepEd.')
+check("2著者フルネーム入力でも et al. は付かない",
+      fmt_reference({"authors": ["Max Friedrich", "Yuhei Honda"], "year": "2024",
+                     "title": "Waste", "journal": "J. Waste", "source_type": "journal"}, "en", D),
+      'Friedrich, M. and Y. Honda, 2024, "Waste," *J. Waste*.')
+check("組織は full 表記（組織語を含む）",
+      fmt_intext({"authors": ["Department of Education"], "year": "2024"}, "en"),
+      "(Department of Education, 2024)")
+check("組織は full 表記（4語以上・School）",
+      fmt_intext({"authors": ["Philippine National School for the Blind"], "year": "2020"}, "en"),
+      "(Philippine National School for the Blind, 2020)")
+
 # ── 言語判定 ──
 print("== 言語判定 ==")
 check("analysis優先", detect_lang({"title": "English"}, {"language": "ja"}), "ja")

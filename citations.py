@@ -23,7 +23,7 @@ import re
 
 _JA_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿]")  # かな・CJK
 
-_BOOKLIKE = ("book", "report")  # 『』/イタリックで扱う種別
+_BOOKLIKE = ("book",)  # 『』/イタリックで扱う種別（実書籍のみ。report/webpageは引用符）
 
 
 # ── 言語判定 ──────────────────────────────────────────────────────────
@@ -42,7 +42,7 @@ _ORG_WORDS = {
     "ministry", "bureau", "council", "commission", "nations", "union",
     "center", "centre", "department", "university", "government",
     "association", "foundation", "corporation", "company", "group", "office",
-    "programme", "program", "society", "board", "authority",
+    "programme", "program", "society", "board", "authority", "school",
 }
 
 
@@ -52,6 +52,8 @@ _INITIAL_RE = re.compile(r"^[A-Za-z]\.?$")
 def _is_org(author: str) -> bool:
     """組織名らしい著者（イニシャル化・姓抽出をしない）"""
     author = (author or "").strip()
+    if not author:
+        return False
     if "," in author:
         return False  # "Last, F." 形式は個人
     words = author.split()
@@ -59,9 +61,9 @@ def _is_org(author: str) -> bool:
         return False  # イニシャル（"P." など）を含むなら個人（例: P. G. Galleto）
     if len(words) <= 1:
         return True   # 単語1つ（外務省・JICA・OECD等）
-    if len(words) >= 3:
-        return True   # 3語以上でイニシャル無しは組織（World Health Organization等）
-    return words[-1].lower().strip(".") in _ORG_WORDS  # "World Bank" 等
+    if any(w.lower().strip(".") in _ORG_WORDS for w in words):
+        return True   # 組織語を含む（World Bank / Department of Education 等）
+    return len(words) >= 4  # 4語以上は組織扱い（個人名は通常3語まで→フルネーム誤判定を回避）
 
 
 def _surname_en(author: str) -> str:
@@ -181,14 +183,14 @@ def _pattern2_ja(author_part, m, accessed):
     ti = m.get("title") or ""
     head = "、".join(p for p in (author_part, _year_ja(m)) if p)
     return (f"{head}、「{ti}」\n"
-            f"（{m.get('url', '')}：{_retrieved_ja(accessed)}）")
+            f"（{m.get('url') or ''}：{_retrieved_ja(accessed)}）")
 
 
 def _pattern2_en(author_part, m, accessed):
     ti = m.get("title") or ""
     head = ", ".join(p for p in (author_part, _year_en(m)) if p)
     return (f'{head}, "{ti}"\n'
-            f"({m.get('url', '')}: {_retrieved_en(accessed)})")
+            f"({m.get('url') or ''}: {_retrieved_en(accessed)})")
 
 
 # ── 巻末・日本語 ──────────────────────────────────────────────────────
@@ -203,8 +205,8 @@ def _reference_ja(m, accessed):
     author_part = _authors_ja_bib(authors) if authors else (_org_author(m) or "")
     org_as_author = not authors and bool(author_part)
 
-    # Web資料と、URL参照の報告書はパターン②（レギュの農水省白書の例）
-    if st == "webpage" or (st == "report" and url):
+    # Web資料・報告書は「URLがある場合のみ」パターン②（URL有無で書式が反転しないように）
+    if url and st in ("webpage", "report"):
         return _pattern2_ja(author_part, m, accessed)
 
     parts = [p for p in (author_part,) if p]
@@ -223,7 +225,7 @@ def _reference_ja(m, accessed):
     if m.get("pages"):
         parts.append(f"pp.{m['pages']}")
 
-    if pub and st in ("book", "report", "chapter", "conference"):
+    if pub and st in ("book", "report", "webpage", "chapter", "conference"):
         if not (org_as_author and author_part == pub):
             parts.append(pub)
 
@@ -243,7 +245,8 @@ def _reference_en(m, accessed):
     author_part = _authors_en_bib(authors) if authors else (_org_author(m) or "")
     org_as_author = not authors and bool(author_part)
 
-    if st == "webpage" or (st == "report" and url):
+    # Web資料・報告書は「URLがある場合のみ」パターン②（URL有無で書式が反転しないように）
+    if url and st in ("webpage", "report"):
         return _pattern2_en(author_part, m, accessed)
 
     parts = [p for p in (author_part,) if p]
@@ -256,11 +259,15 @@ def _reference_en(m, accessed):
         rest = [x for x in (f"*{ti}*", place_pub) if x]
         return ", ".join(parts + rest) + "."
 
-    # journal / chapter / conference: タイトルは引用符
+    # journal / chapter / conference / report / webpage: タイトルは引用符
     rest = []
     if st in ("chapter", "conference"):
         if j:
             rest.append(f"*{j}*")
+        if place_pub:
+            rest.append(place_pub)
+    elif st in ("report", "webpage"):
+        # URL無しの報告書・Web資料: 発行組織（出版社）を出典として付す
         if place_pub:
             rest.append(place_pub)
     else:  # journal
@@ -291,8 +298,8 @@ def fmt_reference_url(m, lang="en", accessed=None):
     if not m.get("url"):
         return None
     st = m.get("source_type") or "journal"
-    if st == "webpage" or (st == "report" and m.get("url")):
-        return None  # 標準形式がすでにパターン②
+    if st in ("webpage", "report"):
+        return None  # URL有りのWeb資料・報告書は標準形式が既にパターン②
     accessed = accessed or datetime.date.today()
     authors = m.get("authors") or []
     if lang == "ja":
