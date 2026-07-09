@@ -19,7 +19,7 @@ const weekBarEl = document.getElementById('week-bar');
 const modalEl = document.getElementById('sh-modal');
 const modalBox = document.getElementById('sh-modal-box');
 
-const HANS = ['A', 'B', 'C', 'D'];
+const HANS = ['D'];  // A〜C班は使わないため表示から除外（データ・APIはA〜D対応のまま）
 const REGION_LABEL = { domestic: '国内', philippines: '🇵🇭 フィリピン' };
 const STATUS_LABEL = { not_started: '未着手', contacting: '連絡中', confirmed: 'アポ確定', met: '実施済み' };
 const EVENT_LABEL = { emailed: '✉️ メールした', referral_asked: '🤝 紹介を頼んだ', met: '👥 会った' };

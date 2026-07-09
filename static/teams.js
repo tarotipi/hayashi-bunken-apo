@@ -6,10 +6,10 @@
    window.Teams で他スクリプト（main.js / appt.js）から班名・色・バナーHTMLを参照できる */
 
 window.Teams = (function () {
-  const HANS = ['A', 'B', 'C', 'D'];
+  const HANS = ['D'];  // A〜C班は使わないため表示から除外（データ・APIはA〜D対応のまま）
   const DEFAULTS = { A: '#3b82f6', B: '#22c55e', C: '#f97316', D: '#a855f7' };
   let teams = {};   // han -> {name, header_color, icon_ext, cover_ext, cover_pos}
-  let editHan = 'A';
+  let editHan = 'D';
   const listeners = [];
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g,

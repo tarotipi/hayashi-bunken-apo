@@ -15,7 +15,7 @@ let citeEditing = false;  // 詳細の引用文字列編集モード（自由入
 
 const cardsEl  = document.getElementById('cards');
 const statusEl = document.getElementById('upload-status');
-const HANS = ['A', 'B', 'C', 'D'];
+const HANS = ['D'];  // A〜C班は使わないため表示から除外（データ・APIはA〜D対応のまま）
 const KIND_LABELS = { news: '📰 ニュース記事', blog: '✍️ ブログ', corporate: '🏢 企業・団体サイト', other: '🌐 Webページ' };
 const MARKERS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#a855f7'];  // サーバの許可色と一致
 
@@ -119,7 +119,7 @@ function renderAll() {
   // 特定班フィルター中は班バナーを表示
   const bannerEl = document.getElementById('team-banner');
   if (bannerEl) {
-    bannerEl.innerHTML = (!trashMode && window.Teams && ['A', 'B', 'C', 'D'].includes(currentHan))
+    bannerEl.innerHTML = (!trashMode && window.Teams && HANS.includes(currentHan))
       ? window.Teams.bannerHTML(currentHan) : '';
   }
 
