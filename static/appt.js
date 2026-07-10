@@ -2,7 +2,7 @@
 
 /* ══ 状態 ═══════════════════════════════════════════════════════════ */
 let stakeholders = [];
-let hanFilter = 'all';
+let hanFilter = 'D';  // D班しかないため「すべて」フィルターは廃止
 let regionFilter = 'all';
 let view = localStorage.getItem('appt_view') || 'list';
 let detailId = null;      // 開いている詳細のid
@@ -347,7 +347,7 @@ function openNew() {
   attrCustom = false;
   draft = {
     name: '', affiliation: '', kind: 'org', attribute: '',
-    han: hanFilter !== 'all' ? hanFilter : 'A',
+    han: hanFilter !== 'all' ? hanFilter : 'D',
     region: regionFilter !== 'all' ? regionFilter : 'domestic',
     reason: '', contact: '',
   };

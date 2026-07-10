@@ -4,7 +4,7 @@
 let papers = [];        // 通常一覧（軽量。詳細を開くとフルに拡充）
 let trashPapers = [];   // ゴミ箱一覧
 let trashMode = false;
-let currentHan = 'all';
+let currentHan = 'D';  // D班しかないため「すべて」フィルターは廃止
 let searchQuery = '';
 let sortKey = localStorage.getItem('sort_key') || 'added_desc';
 let viewMode = localStorage.getItem('view_mode') || 'list';
@@ -326,11 +326,17 @@ function memoView(p) {
   }
   html += MEMO_FIELDS.map(([field, label]) => {
     const val = field === 'memo' ? (p.memo || '') : ((p.notes || {})[field] || '');
+    // factのみ: 文章を選択してダブルクリックすると論文本文の引用を紐付けられる
+    const hasQuote = field === 'memo' && !!((p.notes || {}).quote || '').trim();
+    const indicator = hasQuote
+      ? `<button class="btn-mini" data-action="quote-open" data-id="${p.id}" title="紐付けた原文を見る">📎 原文</button>` : '';
     return `
-      <div class="memo-label">${label}</div>
-      <textarea class="memo" data-field="${field}" data-id="${p.id}">${escapeHtml(val)}</textarea>`;
+      <div class="memo-label">${label}${indicator}</div>
+      <textarea class="memo" data-field="${field}" data-id="${p.id}"
+        ${field === 'memo' ? 'data-quote-trigger="1" title="文章を選んでダブルクリックすると論文本文の引用を貼り付けられます"' : ''}
+      >${escapeHtml(val)}</textarea>`;
   }).join('');
-  html += `<div class="memo-hint">自動保存（Ctrl+Enterで即時保存）</div>`;
+  html += `<div class="memo-hint">自動保存（Ctrl+Enterで即時保存）・factはダブルクリックで根拠となる原文を貼り付けられます</div>`;
   return html;
 }
 
@@ -830,6 +836,40 @@ function openMarkerPalette(btn, id) {
   setTimeout(() => document.addEventListener('click', onDoc, true), 0);
 }
 
+/* factの文章をダブルクリックすると開く、根拠原文の貼り付けポップアップ
+   （notes.quote に保存。専用の常時表示欄は作らず、必要な時だけ描く） */
+function openQuotePopover(anchorEl, id) {
+  document.querySelector('.quote-pop')?.remove();
+  const p = findPaper(id);
+  const cur = ((p && p.notes) || {}).quote || '';
+  const pop = document.createElement('div');
+  pop.className = 'quote-pop';
+  pop.innerHTML = `
+    <div class="cite-label">根拠となる原文（論文本文からの引用）</div>
+    <textarea class="cite-textarea" id="quote-pop-text" rows="4"
+      placeholder="論文本文から該当箇所を貼り付け">${escapeHtml(cur)}</textarea>
+    <div class="meta-form-actions">
+      <button class="btn-primary" id="quote-pop-save">保存</button>
+      <button class="btn-plain" id="quote-pop-close">閉じる</button>
+    </div>`;
+  document.body.appendChild(pop);
+  const r = anchorEl.getBoundingClientRect();
+  pop.style.top = `${window.scrollY + r.bottom + 4}px`;
+  pop.style.left = `${window.scrollX + Math.min(r.left, window.innerWidth - pop.offsetWidth - 12)}px`;
+  const ta = document.getElementById('quote-pop-text');
+  ta.focus();
+  const close = () => { pop.remove(); document.removeEventListener('click', onDoc, true); };
+  const onDoc = (e) => { if (!pop.contains(e.target)) close(); };
+  setTimeout(() => document.addEventListener('click', onDoc, true), 0);
+  document.getElementById('quote-pop-save').addEventListener('click', async () => {
+    await saveMemoField(id, 'quote', ta.value);
+    close();
+    const p2 = findPaper(id);
+    if (detailId === id && p2) renderDetailBody(p2, true);
+  });
+  document.getElementById('quote-pop-close').addEventListener('click', close);
+}
+
 async function saveMetaEdits(id) {
   const meta = {};
   document.querySelectorAll('#detail-body [data-meta-key]').forEach(inp => {
@@ -1061,6 +1101,7 @@ function handleActionClick(e) {
     }
     case 'cite-save':    saveCiteEdits(id || detailId); break;
     case 'cite-reset':   resetCiteEdits(id || detailId); break;
+    case 'quote-open':   btn && id && openQuotePopover(btn, id); break;
     case 'edit-tags': {
       const holder = document.getElementById('detail-tags');
       const cur = (findPaper(detailId)?.tags || []).join(', ');
@@ -1112,6 +1153,11 @@ detailModal.addEventListener('keydown', e => {
     e.preventDefault();
     saveMemoField(e.target.dataset.id, e.target.dataset.field, e.target.value, true);
   }
+});
+// factの文章を選択してダブルクリック→根拠となる論文本文を貼り付けるポップアップを開く
+detailModal.addEventListener('dblclick', e => {
+  const ta = e.target.closest('textarea[data-quote-trigger]');
+  if (ta) openQuotePopover(ta, ta.dataset.id);
 });
 
 document.addEventListener('keydown', e => {
