@@ -134,6 +134,7 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
   "meta": {
     "title": "タイトル（原文のまま。ただし末尾の「サイト名/運営組織」部分は含めない）",
     "authors": ["Last, F. M.", "F. M. Last"],
+    "author_kana": "第1著者の読み（ひらがな。日本語文献のみ。英語文献は null）",
     "year": "2023",
     "journal": "Journal Name",
     "volume": "5",
@@ -175,6 +176,10 @@ key_facts: 全ての文書種別で必須。背景事実・主張（アーギュ
 key_points: doc_kindがpaper以外の場合は【必須】。この文書の要点を3〜5個、それぞれ50字以内の日本語で書く。paperの場合のみ null。
 authorsの形式：英語文献は第1著者のみ "Last, F. M."、2人目以降は "F. M. Last"。
 日本語文献は全員フルネームを「姓 名」（例: "山田 太郎"、姓と名の間に半角スペース）。
+author_kana: 日本語文献のみ必須（参考文献リストをあいうえお順に並べるのに使う）。
+第1著者の読みをひらがなで書く。個人なら姓だけ（"斎藤 優"→"さいとう"、"大川 一司"→"おおかわ"）、
+組織ならその読み全体（"外務省"→"がいむしょう"、"JICA"→"じゃいか"、
+"国連UNHCR協会"→"こくれんゆーえぬえいちしーあーるきょうかい"）。英語文献は null。
 languageは本文の言語。
 
 文書テキスト:
@@ -305,7 +310,7 @@ async def stream_sections(key: str, text: str):
 
 
 # ── メタデータのAI補完（Google検索グラウンディング） ──────────────────
-ENRICH_FIELDS = ("title", "authors", "year", "journal", "volume", "issue",
+ENRICH_FIELDS = ("title", "authors", "author_kana", "year", "journal", "volume", "issue",
                  "pages", "doi", "publisher", "url", "source_type")
 
 _ENRICH_PROMPT = '''以下の文献のメタデータで null（不明）のフィールドを、Google検索で調べて補完してください。
@@ -317,6 +322,8 @@ _ENRICH_PROMPT = '''以下の文献のメタデータで null（不明）のフ�
 - nullのフィールドだけを埋める。既に値があるフィールドには触れない
 - 対象フィールド: {fields}
 - authorsを補完する場合、個人著者が見つからなければ発行組織名を1件
+- author_kanaは日本語文献のみ。第1著者の読みをひらがなで（個人は姓だけ: "斎藤 優"→"さいとう"、
+  組織は読み全体: "外務省"→"がいむしょう"、"JICA"→"じゃいか"）。英語文献では出力しない
 - source_typeは journal|book|chapter|report|webpage のいずれか
 - 検索しても確信が持てなかった値は、値を入れた上で uncertain に必ずフィールド名を列挙する
 - どうしても分からないフィールドは出力に含めない（推測ででっち上げない）

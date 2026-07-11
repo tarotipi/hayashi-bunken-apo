@@ -4,7 +4,10 @@
 
    ルール（2026年版レギュ＋2025年度先輩論文の実例準拠）:
    - 日本語文献 → 英語文献 の順。両方あるときは ＜日本語文献＞/＜英語文献＞ の見出しを付ける
-   - 各グループ内は参考文献の文字列そのもの（＝著者表記）で整列。
+   - 日本語は「あいうえお順」＝ meta.author_kana（第1著者の読み）で整列。
+     漢字では読み順にできないため（例: JICA→「ジャイカ」の位置に並ぶ）。
+     読みが無い文献は参考文献文字列で並ぶので、コピー時に未設定件数を警告する
+   - 英語はアルファベット順。参考文献の文字列そのもの（＝著者表記）で整列する。
      meta.authors[0] ではなく整形済み文字列で並べるのは、Geminiが
      "Max Friedrich" のように名→姓順で返しても表記は "Friedrich, M." になるため
    - 同一著者・同一発行年は年に a/b/c… を添える（例: 2016a年 / 2016a,）
@@ -39,29 +42,44 @@
     return out;
   }
 
-  /* items: [{ reference: string, ja: boolean }]
+  // カタカナ→ひらがな（読みの表記ゆれを吸収してから比較する）
+  const toHiragana = s => (s || '').replace(/[ァ-ヶ]/g,
+    c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+
+  /* 日本語のソートキー: 読み（あいうえお順）。読みが無ければ参考文献文字列で代用。
+     読みが同じときは参考文献文字列で決着（同姓の別著者・同著者の複数文献） */
+  const jaKey = x => [toHiragana((x.reading || '').trim()) || x.reference.trim(),
+                      x.reference.trim()];
+  const cmpJa = (a, b) => {
+    const [ka, ra] = jaKey(a), [kb, rb] = jaKey(b);
+    return ka.localeCompare(kb, 'ja') || ra.localeCompare(rb, 'ja');
+  };
+  const cmpEn = (a, b) =>
+    a.reference.trim().toLowerCase().localeCompare(b.reference.trim().toLowerCase(), 'en');
+
+  /* items: [{ reference: string, ja: boolean, reading?: string }]
+       reading = meta.author_kana（第1著者の読み。日本語文献のあいうえお順に使う）
      langFilter: 'all' | 'ja' | 'en'
-     → { text, count } */
+     → { text, count, missingReading } missingReading=読み未設定の日本語文献の件数 */
   function build(items, langFilter = 'all') {
     const valid = items.filter(x => (x.reference || '').trim());
-    const key = x => x.reference.trim().toLowerCase();
-    const ja = valid.filter(x => x.ja)
-      .sort((a, b) => key(a).localeCompare(key(b), 'ja'));
-    const en = valid.filter(x => !x.ja)
-      .sort((a, b) => key(a).localeCompare(key(b), 'en'));
+    const ja = valid.filter(x => x.ja).sort(cmpJa);
+    const en = valid.filter(x => !x.ja).sort(cmpEn);
     const jaRefs = addYearSuffixes(ja.map(x => x.reference), 'ja');
     const enRefs = addYearSuffixes(en.map(x => x.reference), 'en');
+    const missingReading = ja.filter(x => !(x.reading || '').trim()).length;
 
-    if (langFilter === 'ja') return { text: jaRefs.join('\n\n'), count: jaRefs.length };
-    if (langFilter === 'en') return { text: enRefs.join('\n\n'), count: enRefs.length };
+    const out = (text, count) => ({ text, count, missingReading });
+    if (langFilter === 'ja') return out(jaRefs.join('\n\n'), jaRefs.length);
+    if (langFilter === 'en') return { text: enRefs.join('\n\n'), count: enRefs.length, missingReading: 0 };
 
     const both = jaRefs.length > 0 && enRefs.length > 0;
     const sections = [];
     if (jaRefs.length) sections.push((both ? '＜日本語文献＞\n' : '') + jaRefs.join('\n\n'));
     if (enRefs.length) sections.push((both ? '＜英語文献＞\n' : '') + enRefs.join('\n\n'));
-    return { text: sections.join('\n\n'), count: jaRefs.length + enRefs.length };
+    return out(sections.join('\n\n'), jaRefs.length + enRefs.length);
   }
 
-  root.RefList = { build, addYearSuffixes };
+  root.RefList = { build, addYearSuffixes, toHiragana };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.RefList;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

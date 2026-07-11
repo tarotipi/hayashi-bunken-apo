@@ -2,7 +2,7 @@
    実行: node scripts/test_reflist.js */
 'use strict';
 const path = require('path');
-const { build, addYearSuffixes } = require(path.join(__dirname, '..', 'static', 'reflist.js'));
+const { build, addYearSuffixes, toHiragana } = require(path.join(__dirname, '..', 'static', 'reflist.js'));
 
 let fails = 0;
 function check(label, actual, expected) {
@@ -62,6 +62,45 @@ console.log('== 同一著者・同一年の a/b 添字（2026年版レギュ） 
   check('en 2021a', out[0].includes(', 2021a,'), true);
   check('en 2021b', out[1].includes(', 2021b,'), true);
   check('en 年違いは添字なし', out[2].includes(', 2020,'), true);
+}
+
+console.log('== 日本語のあいうえお順（author_kana の読みで整列） ==');
+{
+  // 漢字コード順なら「外務省→佐藤→JICA…」だが、読み順では さとう→じゃいか→ゆめん
+  const items = [
+    { reference: 'JICA、2017年、「UHC」', ja: true, reading: 'じゃいか' },
+    { reference: '湯面百希奈・是兼有葵、2020年、「栄養の授業実践」', ja: true, reading: 'ゆめん' },
+    { reference: '佐藤寛、2007年、『テキスト社会開発』.', ja: true, reading: 'さとう' },
+    { reference: '外務省、2002年、「保健医療セクターの概況」', ja: true, reading: 'がいむしょう' },
+  ];
+  const r = build(items, 'ja');
+  const order = r.text.split('\n\n').map(s => s.split('、')[0]);
+  check('がいむしょう→さとう→じゃいか→ゆめん',
+    order, ['外務省', '佐藤寛', 'JICA', '湯面百希奈・是兼有葵']);
+  check('読み未設定は0件', r.missingReading, 0);
+}
+{
+  const items = [
+    { reference: '外務省、2002年、「A」', ja: true, reading: 'ガイムショウ' },  // カタカナ入力も許容
+    { reference: '鈴木有理佳、2017年、「B」', ja: true, reading: '' },          // 未設定
+  ];
+  const r = build(items, 'all');
+  check('カタカナの読みもひらがな扱い', toHiragana('ガイムショウ'), 'がいむしょう');
+  check('読み未設定の件数を返す', r.missingReading, 1);
+  check('読み未設定でも落ちずに出力する', r.count, 2);
+}
+{
+  // 同じ読み（同一著者の複数文献）は参考文献文字列で決着する
+  const items = [
+    { reference: '国連UNHCR協会、2016年、「教育支援」', ja: true, reading: 'こくれん' },
+    { reference: '国連UNHCR協会、2016年、「難民の子ども達の教育危機」', ja: true, reading: 'こくれん' },
+  ];
+  const r = build(items, 'ja');
+  check('同じ読みでもa/b添字が付く', r.text.includes('2016a年') && r.text.includes('2016b年'), true);
+}
+{
+  const en = [{ reference: 'Ho, P. M., 2021, "X," *Circ*.', ja: false, reading: '' }];
+  check('英語のみのときmissingReadingは0', build(en, 'en').missingReading, 0);
 }
 
 console.log('== 年なし・空文献はそのまま／除外 ==');
