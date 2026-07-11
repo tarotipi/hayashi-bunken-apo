@@ -302,11 +302,13 @@ function renderDetailBody(p, force = false) {
   body.innerHTML = tab === 'memo' ? memoView(p) : tab === 'full' ? fullView(p) : citeView(p);
 }
 
-/* メモタブ：テーマ＋短い要約＋メモ3枠 */
+/* メモタブ：テーマ＋短い要約＋メモ3枠（事実 / 疑問 / やること）
+   保存キー: memo=papersのmemo列、question・todo=notes JSON。
+   3枠目は旧relation（＝関連性）を廃して todo に改名（関連文献は下の links 機能が担う） */
 const MEMO_FIELDS = [
-  ['memo',     'fact'],
-  ['question', 'why'],
-  ['relation', 'conceptualization'],
+  ['memo',     '事実'],
+  ['question', '疑問'],
+  ['todo',     'やること'],
 ];
 
 function memoView(p) {
@@ -328,7 +330,7 @@ function memoView(p) {
   }
   html += MEMO_FIELDS.map(([field, label]) => {
     const val = field === 'memo' ? (p.memo || '') : ((p.notes || {})[field] || '');
-    // factのみ: 文章を選択してダブルクリックすると論文本文の引用を紐付けられる
+    // 事実(memo)のみ: 文章を選択してダブルクリックすると論文本文の引用を紐付けられる
     const hasQuote = field === 'memo' && !!((p.notes || {}).quote || '').trim();
     const indicator = hasQuote
       ? `<button class="btn-mini" data-action="quote-open" data-id="${p.id}" title="紐付けた原文を見る">📎 原文</button>` : '';
@@ -338,16 +340,144 @@ function memoView(p) {
         ${field === 'memo' ? 'data-quote-trigger="1" title="文章を選んでダブルクリックすると論文本文の引用を貼り付けられます"' : ''}
       >${escapeHtml(val)}</textarea>`;
   }).join('');
-  html += `<div class="memo-hint">自動保存（Ctrl+Enterで即時保存）・factはダブルクリックで根拠となる原文を貼り付けられます</div>`;
+  html += `<div class="memo-hint">自動保存（Ctrl+Enterで即時保存）・事実はダブルクリックで根拠となる原文を貼り付けられます</div>`;
+  html += linksView(p);
   return html;
+}
+
+/* 関連文献（資料同士のつながり）
+   pid → target_id の片方向で保存し（例:「この文献の参考文献に載っていた」）、
+   逆向き（この文献を参照している文献）はDBに持たず一覧から算出する。
+   リンクにはタイトルのスナップショットも入っているので、相手がゴミ箱にあっても名前は出る */
+const paperTitleOf = p => (p && p.meta && p.meta.title) || '(無題)';
+
+function backlinksFor(id) {
+  return papers
+    .filter(p => p.id !== id && (p.links || []).some(l => l.id === id))
+    .map(p => ({ from: p, note: ((p.links || []).find(l => l.id === id) || {}).note || '' }));
+}
+
+function linksView(p) {
+  const outgoing = p.links || [];
+  const backlinks = backlinksFor(p.id);
+  let html = `<div class="section-block" id="detail-links"><h4>関連文献
+      <button class="btn-mini" data-action="link-add-open" data-id="${p.id}" title="他の文献との関連を追加します（例: この文献の参考文献に載っていた）">＋ 関連付ける</button>
+    </h4>`;
+  if (outgoing.length) {
+    html += `<ul class="link-list">` + outgoing.map(l => {
+      const lp = findPaper(l.id);  // 一覧に居れば開ける。居なければ保存時のタイトルを出す
+      const title = lp ? paperTitleOf(lp) : (l.title || '(無題)');
+      return `<li>
+        <button class="link-chip-title" ${lp ? `data-open="${l.id}"` : 'disabled title="ゴミ箱にあるか削除された文献です"'}>${escapeHtml(title)}</button>
+        ${l.note ? `<span class="link-note">${escapeHtml(l.note)}</span>` : ''}
+        <button class="btn-mini" data-action="link-remove" data-id="${p.id}" data-target="${l.id}" title="関連付けを解除">✕</button>
+      </li>`;
+    }).join('') + `</ul>`;
+  }
+  if (backlinks.length) {
+    html += `<div class="memo-label">この文献を参照している文献</div>
+      <ul class="link-list backlinks">` + backlinks.map(({ from, note }) => `<li>
+        <button class="link-chip-title" data-open="${from.id}">${escapeHtml(paperTitleOf(from))}</button>
+        ${note ? `<span class="link-note">${escapeHtml(note)}</span>` : ''}
+      </li>`).join('') + `</ul>`;
+  }
+  if (!outgoing.length && !backlinks.length) {
+    html += `<div class="memo-hint">まだ関連付けられた文献はありません</div>`;
+  }
+  html += `</div>`;
+  return html;
+}
+
+async function addLink(id, targetId, note) {
+  const res = await fetch(`/api/papers/${id}/links`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target_id: targetId, note }),
+  });
+  const d = await res.json();
+  if (!res.ok) { showToast(d.error || '関連付けに失敗しました'); return; }
+  const p = findPaper(id);
+  if (p) p.links = d.links;
+  if (detailId === id) renderDetailBody(p, true);
+  showToast('関連付けを追加しました');
+}
+
+async function removeLink(id, targetId) {
+  const res = await fetch(`/api/papers/${id}/links/${targetId}`, { method: 'DELETE' });
+  const d = await res.json();
+  if (!res.ok) { showToast(d.error || '解除に失敗しました'); return; }
+  const p = findPaper(id);
+  if (p) p.links = d.links || [];
+  if (detailId === id) renderDetailBody(p, true);
+  showToast('関連付けを解除しました');
+}
+
+function openLinkAddPopover(anchorEl, id) {
+  document.querySelector('.link-pop')?.remove();
+  const pop = document.createElement('div');
+  pop.className = 'link-pop';
+  pop.innerHTML = `
+    <div class="cite-label">関連付ける文献を検索</div>
+    <input type="text" id="link-search-input" placeholder="タイトルで検索" autocomplete="off">
+    <div id="link-search-results" class="link-search-results"></div>
+    <div id="link-note-area" hidden>
+      <div class="cite-label">関連の内容（例: 参考文献に載っていた）</div>
+      <textarea class="cite-textarea" id="link-note-text" rows="2" placeholder="メモ（任意）"></textarea>
+      <div class="meta-form-actions">
+        <button class="btn-primary" id="link-pop-save">追加</button>
+        <button class="btn-plain" id="link-pop-close">閉じる</button>
+      </div>
+    </div>`;
+  document.body.appendChild(pop);
+  const r = anchorEl.getBoundingClientRect();
+  pop.style.top = `${window.scrollY + r.bottom + 4}px`;
+  pop.style.left = `${window.scrollX + Math.min(r.left, window.innerWidth - pop.offsetWidth - 12)}px`;
+
+  let selectedId = null;
+  const searchInput = document.getElementById('link-search-input');
+  const results = document.getElementById('link-search-results');
+  const noteArea = document.getElementById('link-note-area');
+  searchInput.focus();
+
+  function renderResults() {
+    const q = searchInput.value.trim().toLowerCase();
+    const existing = new Set(((findPaper(id) || {}).links || []).map(l => l.id));
+    const candidates = papers.filter(cand => cand.id !== id && !existing.has(cand.id)
+      && (!q || ((cand.meta || {}).title || '').toLowerCase().includes(q))).slice(0, 8);
+    results.innerHTML = candidates.map(cand => `
+      <div class="link-search-item" data-pick="${cand.id}">${escapeHtml(paperTitleOf(cand))}</div>
+    `).join('') || `<div class="memo-hint">${q ? '該当する文献がありません' : '関連付けできる文献がありません'}</div>`;
+  }
+  renderResults();
+  searchInput.addEventListener('input', renderResults);
+  results.addEventListener('click', e => {
+    const item = e.target.closest('[data-pick]');
+    if (!item) return;
+    selectedId = item.dataset.pick;
+    results.querySelectorAll('.link-search-item').forEach(x => x.classList.remove('picked'));
+    item.classList.add('picked');
+    noteArea.hidden = false;
+    document.getElementById('link-note-text').focus();
+  });
+
+  const close = () => { pop.remove(); document.removeEventListener('click', onDoc, true); };
+  const onDoc = (e) => { if (!pop.contains(e.target)) close(); };
+  setTimeout(() => document.addEventListener('click', onDoc, true), 0);
+  document.getElementById('link-pop-close').addEventListener('click', close);
+  document.getElementById('link-pop-save').addEventListener('click', () => {
+    if (!selectedId) { showToast('関連付ける文献を選んでください'); return; }
+    addLink(id, selectedId, document.getElementById('link-note-text').value.trim());
+    close();
+  });
 }
 
 /* フルタブ：メタデータ（編集可）＋ 論文=9セクション / 非論文=要点 */
 const UNKNOWN = '<span class="unknown">不明</span>';
 const dd = v => v ? escapeHtml(String(v)) : UNKNOWN;
 
+// author_kana（第1著者の読み）は日本語文献の「あいうえお順」に使う。英語文献では出さない
 const META_EDIT_FIELDS = [
-  ['title', 'タイトル'], ['authors', '著者（カンマ区切り）'], ['year', '出版年'],
+  ['title', 'タイトル'], ['authors', '著者（カンマ区切り）'],
+  ['author_kana', '第1著者の読み', 'ja'], ['year', '出版年'],
   ['journal', '誌名'], ['publisher', '出版社・発行組織'],
   ['volume', '巻'], ['issue', '号'],
   ['pages', 'ページ'], ['doi', 'DOI'], ['url', 'URL'],
@@ -355,12 +485,14 @@ const META_EDIT_FIELDS = [
 
 function metaBlock(p) {
   const m = p.meta || {}, a = p.analysis || {};
+  const isJa = isJaPaper(p);
   if (metaEditing) {
     return `<div class="section-block"><h4>メタデータを編集</h4>
       <div class="meta-form">` +
-      META_EDIT_FIELDS.map(([k, label]) => {
+      META_EDIT_FIELDS.filter(([, , onlyJa]) => !onlyJa || isJa).map(([k, label]) => {
         const val = k === 'authors' ? (m.authors || []).join(', ') : (m[k] || '');
-        return `<label>${label}</label><input data-meta-key="${k}" value="${escapeHtml(val)}">`;
+        const ph = k === 'author_kana' ? ' placeholder="ひらがな（例: さいとう / がいむしょう）"' : '';
+        return `<label>${label}</label><input data-meta-key="${k}"${ph} value="${escapeHtml(val)}">`;
       }).join('') +
       `<label>種別</label>
        <select data-meta-key="source_type">
@@ -381,6 +513,8 @@ function metaBlock(p) {
   // 表示行: [ラベル, 値, この行に対応するmetaキー（未確認判定用）]
   const rows = [
     ['著者', (m.authors || []).join(', '), ['authors']],
+    // 読みは日本語文献のみ。参考文献リストのあいうえお順に使うので未設定なら促す
+    ...(isJa ? [['読み', m.author_kana, ['author_kana']]] : []),
     ['出版年', m.year, ['year']], ['誌名', m.journal, ['journal']],
     ['出版社', m.publisher, ['publisher']],
     ['巻 / 号', [m.volume, m.issue].filter(Boolean).join(' / '), ['volume', 'issue']],
@@ -844,7 +978,7 @@ function openMarkerPalette(btn, id) {
   setTimeout(() => document.addEventListener('click', onDoc, true), 0);
 }
 
-/* factの文章をダブルクリックすると開く、根拠原文の貼り付けポップアップ
+/* 事実(memo)の文章をダブルクリックすると開く、根拠原文の貼り付けポップアップ
    （notes.quote に保存。専用の常時表示欄は作らず、必要な時だけ描く） */
 function openQuotePopover(anchorEl, id) {
   document.querySelector('.quote-pop')?.remove();
@@ -964,13 +1098,19 @@ const isJaPaper = p => (p.analysis || {}).language === 'ja'
   || /[぀-ヿ一-鿿]/.test(((p.meta || {}).authors || []).join('') + (p.reference || ''));
 
 function exportReferences(langFilter = 'all') {
-  const items = visiblePapers().filter(p => p.reference)
-    .map(p => ({ reference: p.reference, ja: isJaPaper(p) }));
-  const { text, count } = RefList.build(items, langFilter);
+  const items = visiblePapers().filter(p => p.reference).map(p => ({
+    reference: p.reference,
+    ja: isJaPaper(p),
+    reading: (p.meta || {}).author_kana || '',  // 日本語のあいうえお順に使う
+  }));
+  const { text, count, missingReading } = RefList.build(items, langFilter);
   if (count === 0) { showToast('コピーする文献がありません'); return; }
   const label = { all: '・日本語→英語', ja: '・日本語のみ', en: '・英語のみ' }[langFilter];
+  const warn = missingReading
+    ? `／⚠️ ${missingReading}件は読み未設定のため並び順が不正確です`
+    : '';
   copyCitation(text, null,
-    `参考文献リスト ${count}件をコピーしました（著者順${label}）`);
+    `参考文献リスト ${count}件をコピーしました（あいうえお順・ABC順${label}）${warn}`);
 }
 
 /* ══ 設定モーダル ═══════════════════════════════════════════════════ */
@@ -1029,6 +1169,7 @@ async function submitManualPaper() {
     han: 'D',
     title,
     authors,
+    author_kana: document.getElementById('manual-author-kana').value.trim(),
     year: document.getElementById('manual-year').value.trim(),
     source_type: document.getElementById('manual-source-type').value,
     journal: document.getElementById('manual-journal').value.trim(),
@@ -1107,6 +1248,8 @@ function handleActionClick(e) {
     case 'cite-save':    saveCiteEdits(id || detailId); break;
     case 'cite-reset':   resetCiteEdits(id || detailId); break;
     case 'quote-open':   btn && id && openQuotePopover(btn, id); break;
+    case 'link-add-open': btn && id && openLinkAddPopover(btn, id); break;
+    case 'link-remove':  btn && id && btn.dataset.target && removeLink(id, btn.dataset.target); break;
     case 'edit-tags': {
       const holder = document.getElementById('detail-tags');
       const cur = (findPaper(detailId)?.tags || []).join(', ');
@@ -1159,7 +1302,7 @@ detailModal.addEventListener('keydown', e => {
     saveMemoField(e.target.dataset.id, e.target.dataset.field, e.target.value, true);
   }
 });
-// factの文章を選択してダブルクリック→根拠となる論文本文を貼り付けるポップアップを開く
+// 事実(memo)の文章を選択してダブルクリック→根拠となる論文本文を貼り付けるポップアップを開く
 detailModal.addEventListener('dblclick', e => {
   const ta = e.target.closest('textarea[data-quote-trigger]');
   if (ta) openQuotePopover(ta, ta.dataset.id);
