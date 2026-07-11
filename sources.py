@@ -75,6 +75,32 @@ def extract_pdf_text(data: bytes) -> str:
     return text[:MAX_TEXT]
 
 
+# スキャン資料・デザインされたファクトシートは中身が画像で、テキスト層がタイトル程度しか
+# 無いことがある（実例: RANASのファクトシート = 2ページで86文字）。そのままGeminiに渡すと
+# 著者も発行組織も取れず、巻末が「2023, "タイトル"」と年から始まってしまうため、
+# テキストが乏しいPDFは本文テキストではなくPDF本体をGeminiに読ませる（vision）。
+PDF_TEXT_MIN = 300
+
+
+def is_text_poor(text: str) -> bool:
+    """テキスト抽出がほぼ失敗している（＝画像主体のPDF）か"""
+    return len((text or "").strip()) < PDF_TEXT_MIN
+
+
+def is_homepage_url(u: str) -> bool:
+    """組織のトップページ（例: https://www.ranas.ch/）か。
+
+    PDFを直接アップロードしたとき、Geminiがフッターのロゴから組織のトップページを
+    urlとして返してくることがある。これを採用すると巻末がパターン②になり
+    「（https://www.ranas.ch/：2026年7月12日取得）」という無意味なURLが付いてしまうので、
+    文書そのものを指していないURLは捨てる。"""
+    try:
+        p = urlparse((u or "").strip())
+    except ValueError:
+        return False
+    return bool(p.netloc) and p.path.strip("/") == "" and not p.query
+
+
 def make_thumbnail(data: bytes, out_path, width: int = 320):
     """PDF1ページ目をサムネイルPNGに（CPUバウンド、to_threadで呼ぶこと）"""
     import fitz

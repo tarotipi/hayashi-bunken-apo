@@ -166,8 +166,13 @@ authors・publisher に組織名を入れる際は、いずれも文書冒頭の
 （見出し・タイトル・サイト名/運営組織・パンくず・ロゴ）に現れる組織を最優先する。
 本文中に出てくる他機関へのリンク集・関連組織・提携先・スポンサー・協力団体の名前は、
 そのページ自体の発行元ではないので authors にも publisher にも採用しない。
-authors: 個人著者が特定できない場合は、上記の基準で判断した発行組織名を1件だけ入れる
-（例: "外務省"、"World Bank"、"Japan International Cooperation Agency"）。"Unknown" や空配列にしない。
+authors は【必ず1件以上】。空配列・null・"Unknown" は絶対に禁止（巻末参考文献が
+「2023, "タイトル"」のように年から始まる不完全な形になってしまうため）。
+個人著者（研究者・執筆者）が特定できない場合は、上記の基準で判断した発行組織名を1件だけ入れる
+（例: "外務省"、"World Bank"、"Japan International Cooperation Agency"）。
+PDFが添付されている場合や本文が短い場合は、表紙・ロゴ・ヘッダー・フッター・タイトル・
+URLに現れる組織名を著者として採用する（例: "METHODS FACT SHEET - RANAS APPROACH" のような
+資料なら "RANAS"）。publisher にも同じ組織名を入れてよい。
 どの組織を著者・発行元にすべきか確信が持てない場合は、値を入れた上で uncertain_fields に
 "authors"（および該当すれば"publisher"）を追加すること。
 doc_kind: 学術論文・学術書はpaper、報道記事はnews、個人・技術ブログはblog、企業サイト・製品ページはcorporate、その他はother。
@@ -186,8 +191,21 @@ languageは本文の言語。
 '''
 
 
-async def extract_meta(key: str, text: str) -> dict:
+def _contents(prompt: str, text: str, pdf_bytes=None):
+    """Geminiに渡すcontents。画像主体でテキストが取れないPDFは本体を同梱して読ませる
+    （PDFはネイティブ対応。ページ画像として解釈されるので、スキャン資料でも著者が拾える）"""
+    if not pdf_bytes:
+        return prompt + text
+    return [
+        types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+        prompt + (text or "（テキストを抽出できませんでした。添付のPDFを直接読んでください）"),
+    ]
+
+
+async def extract_meta(key: str, text: str, pdf_bytes=None) -> dict:
     """メタデータ＋theme_oneword＋simple_summary＋language を1コールで取得
+
+    pdf_bytes を渡すとPDF本体もGeminiに読ませる（テキスト抽出が失敗した画像PDF用）。
 
     flash-liteが高負荷(503)で落ち続ける場合はflashにフォールバック。
     ただし429（無料枠の割当超過）はモデルごとに別枠なので、flash-liteの429で
@@ -197,7 +215,7 @@ async def extract_meta(key: str, text: str) -> dict:
     async def _call(model):
         return await _with_retry(lambda: _client(key).aio.models.generate_content(
             model=model,
-            contents=_META_PROMPT + text,
+            contents=_contents(_META_PROMPT, text, pdf_bytes),
             config=types.GenerateContentConfig(response_mime_type="application/json"),
         ))
 
@@ -247,6 +265,81 @@ def apply_uncertain(meta: dict, result: dict) -> dict:
     return meta
 
 
+# ── 著者は絶対に空にしない ────────────────────────────────────────────
+# 著者が空のままだと巻末が「2023, "タイトル"」と年から始まる不完全な参考文献になる。
+# レギュでも「個人著者が無い場合は発行組織名」なので、以下の順で必ず埋める:
+#   ① Geminiが返した publisher / journal
+#   ② HTMLから抽出した「サイト名/運営組織」（sources.pyが本文冒頭に付けている）
+#   ③ それでも空なら、著者だけを聞き直す軽い再問い合わせ（extract_authors_fallback）
+# 推定で埋めた場合は _uncertain に入れて「未確認」バッジを出し、手動で直せるようにする。
+_SITE_LINE_RE = re.compile(r"サイト名/運営組織（推定）:\s*(.+)")
+
+
+def _real_authors(meta: dict) -> list:
+    """実質的な著者。空文字と "Unknown"（プロンプト違反で稀に返る）は著者とみなさない"""
+    return [a for a in (meta.get("authors") or [])
+            if (a or "").strip() and not _UNKNOWN_RE.match(a.strip())]
+
+
+def has_authors(meta: dict) -> bool:
+    return bool(_real_authors(meta))
+
+
+def mark_uncertain(meta: dict, field: str):
+    meta["_uncertain"] = sorted(set(meta.get("_uncertain") or []) | {field})
+
+
+def ensure_authors(meta: dict, text: str = "") -> dict:
+    """著者が空なら発行組織名で埋める（APIコール無し）。埋めたら未確認マークを付ける"""
+    real = _real_authors(meta)
+    if real:
+        meta["authors"] = real  # "Unknown" が混ざっていたら落とす
+        return meta
+    cand = ""
+    for k in ("publisher", "journal"):
+        v = (meta.get(k) or "").strip()
+        if v:
+            cand = v
+            break
+    if not cand:
+        m = _SITE_LINE_RE.search(text or "")
+        if m:
+            cand = m.group(1).strip()
+    if cand and not _UNKNOWN_RE.match(cand):
+        meta["authors"] = [cand]
+        mark_uncertain(meta, "authors")
+    return meta
+
+
+_AUTHORS_PROMPT = '''この文書の「著者」と「発行組織」だけを答えてください。JSONのみ。
+
+{"authors": ["著者名"], "publisher": "発行組織名"}
+
+- 個人著者（研究者・執筆者）が書かれていればそれを authors に入れる
+  形式: 英語は第1著者のみ "Last, F. M."、2人目以降は "F. M. Last"。日本語は "姓 名"
+- 個人著者が見つからない場合は、この文書を発行した組織名を authors に1件入れる
+  （ロゴ・表紙・ヘッダー・フッター・タイトル・URLに現れる組織名。例: "RANAS", "World Bank", "外務省"）
+- authors を空配列や "Unknown" にすることは絶対に禁止。必ず1件以上入れる
+- 分からない項目は null（authorsを除く）
+
+文書:
+'''
+
+
+async def extract_authors_fallback(key: str, text: str, pdf_bytes=None) -> dict:
+    """著者がどうしても取れなかったときの最後の手段。著者だけを聞き直す軽い1コール。
+    通常のアップロードでは呼ばれない（＝トークン消費は増えない）"""
+    res = await _with_retry(lambda: _client(key).aio.models.generate_content(
+        model=MODEL_META,
+        contents=_contents(_AUTHORS_PROMPT, (text or "")[:8000], pdf_bytes),
+        config=types.GenerateContentConfig(response_mime_type="application/json"),
+    ))
+    data = json.loads(_strip_fence(res.text or "{}"))
+    authors = [a for a in (data.get("authors") or []) if (a or "").strip()
+               and not _UNKNOWN_RE.match(a.strip())]
+    return {"authors": authors, "publisher": (data.get("publisher") or "").strip() or None}
+
+
 def _normalize_source_type(st) -> str:
     """モデルがenum外の値（例: "conference paper"）を返すことがあるため正規化"""
     s = (st or "").lower()
@@ -278,15 +371,17 @@ _SECTIONS_PROMPT = '''以下の論文を深く分析し、JSON Lines形式で出
 '''
 
 
-async def stream_sections(key: str, text: str):
+async def stream_sections(key: str, text: str, pdf_bytes=None):
     """(section名, content) を1セクション完成するごとにyieldする
+
+    pdf_bytes を渡すとPDF本体も読ませる（テキストが取れない画像PDF用）。
 
     モデルはJSONL指定でもオブジェクト内に改行を入れてくることがあるため、
     行分割ではなく raw_decode で「完全なJSONオブジェクト単位」に切り出す。
     """
     stream = await _with_retry(lambda: _client(key).aio.models.generate_content_stream(
         model=MODEL_ANALYSIS,
-        contents=_SECTIONS_PROMPT + text,
+        contents=_contents(_SECTIONS_PROMPT, text, pdf_bytes),
     ))
     decoder = json.JSONDecoder()
     buf = ""
@@ -339,7 +434,9 @@ async def enrich_meta(key: str, meta: dict) -> dict:
     グラウンディング(google_search)とJSONモードは併用できないため、
     テキスト応答から最初のJSONオブジェクトを切り出してパースする。
     """
-    meta_public = {k: meta.get(k) for k in ENRICH_FIELDS}
+    # 空配列・空文字は null に揃える（プロンプトが「nullの項目だけ埋める」と言うので、
+    # authors: [] のままだと「埋まっている」と解釈されて補完されない）
+    meta_public = {k: (meta.get(k) or None) for k in ENRICH_FIELDS}
     prompt = _ENRICH_PROMPT.format(
         meta_json=json.dumps(meta_public, ensure_ascii=False, indent=1),
         fields=", ".join(ENRICH_FIELDS))

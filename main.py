@@ -161,6 +161,29 @@ def new_paper(han: str, meta: Optional[dict] = None, analysis: Optional[dict] = 
     }
 
 
+async def _ensure_authors(key: str, meta: dict, text: str, pdf_bytes=None) -> dict:
+    """著者を絶対に空にしない（空だと巻末が「2023, "タイトル"」と年から始まってしまう）。
+
+    1段目で著者が取れなかったときだけ、著者だけを聞き直す軽い1コールを足す
+    （通常のアップロードでは走らない＝トークン消費は増えない）。
+    画像PDFは表紙に著者名が印刷されていることが多く、発行組織名で妥協すると
+    本来拾えるはずの個人著者を取りこぼすので、再問い合わせを先に試す。
+    それでもダメなら発行組織名（publisher/journal/サイト名）で必ず埋める。
+    """
+    if gemini.has_authors(meta):
+        return gemini.ensure_authors(meta, text)  # "Unknown" の混入だけ落とす
+    try:
+        got = await gemini.extract_authors_fallback(key, text, pdf_bytes)
+        if got.get("authors"):
+            meta["authors"] = got["authors"]
+            gemini.mark_uncertain(meta, "authors")
+        if got.get("publisher") and not (meta.get("publisher") or "").strip():
+            meta["publisher"] = got["publisher"]
+    except Exception as e:
+        print(f"⚠ 著者の再取得に失敗（発行組織名で代用します）: {gemini.error_message(e)}")
+    return gemini.ensure_authors(meta, text)  # 最後の砦: 発行組織名を著者に
+
+
 def _stage1_analysis(result: dict) -> dict:
     """extract_metaの結果からanalysis部分を取り出す（テーマ一言・要約・種別・絵文字など）"""
     return {k: result.get(k)
@@ -489,18 +512,27 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes],
             await asyncio.to_thread(_store_pdf, pid, pdf_bytes)
             yield _sse("pdf", {"id": pid, "has_pdf": True})
 
+        # 画像主体のPDF（スキャン・デザイン資料）はテキストがほぼ取れない。
+        # その場合はPDF本体をGeminiに読ませる（そうしないと著者も組織も拾えない）
+        vision_pdf = pdf_bytes if (pdf_bytes and sources.is_text_poor(text)) else None
+
         # 2. メタデータ確定 + テーマ一言・要約・種別判定
         analysis = {}
         tags = []
         if pre_meta is not None:
             meta = pre_meta
         else:
-            result = await gemini.extract_meta(key, text)
+            result = await gemini.extract_meta(key, text, pdf_bytes=vision_pdf)
             meta = gemini.apply_uncertain(result.get("meta") or {}, result)
             analysis = _stage1_analysis(result)
             tags = _stage1_tags(result)
         if url:  # 入力URLを常に採用（Geminiの推測で上書きしない）
             meta["url"] = url
+        elif sources.is_homepage_url(meta.get("url") or ""):
+            # PDF直アップ時、Geminiがフッターのロゴから組織トップページを拾うことがある。
+            # そのURLを残すと巻末がパターン②になり無意味なURLが付くので捨てる
+            meta.pop("url", None)
+        meta = await _ensure_authors(key, meta, text, vision_pdf)
 
         c = _citation_fields(meta, analysis)
         db.update_paper(pid, meta=meta, analysis=analysis, tags=tags, **c)
@@ -521,8 +553,8 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes],
 
         # 3. 8セクション解析：フルモード かつ 論文のときだけ（トークン節約）
         is_paper = analysis.get("doc_kind", "paper") == "paper"
-        if mode == "full" and is_paper and text.strip():
-            async for section, content in gemini.stream_sections(key, text):
+        if mode == "full" and is_paper and (text.strip() or vision_pdf):
+            async for section, content in gemini.stream_sections(key, text, pdf_bytes=vision_pdf):
                 analysis[section] = content
                 db.update_paper(pid, analysis=analysis)
                 yield _sse("section", {"id": pid, "section": section, "content": content})
@@ -560,21 +592,25 @@ async def _analyze_stream(key: str, paper: dict):
     pid = paper["id"]
     try:
         pdf_file = db.pdf_path(pid)
+        pdf_bytes = None
         if pdf_file.exists():
-            text = await asyncio.to_thread(sources.extract_pdf_text, pdf_file.read_bytes())
+            pdf_bytes = pdf_file.read_bytes()
+            text = await asyncio.to_thread(sources.extract_pdf_text, pdf_bytes)
         elif (paper["meta"] or {}).get("url"):
             _, text, _ = await sources.resolve_url(paper["meta"]["url"])
         else:
             yield _sse("error", {"id": pid, "analyze": True,
                                  "error": "解析元がありません（PDF未保存・URLなし）"})
             return
-        if not text.strip():
+        # 画像主体のPDFはテキストが取れないので、PDF本体をGeminiに読ませる
+        vision_pdf = pdf_bytes if (pdf_bytes and sources.is_text_poor(text)) else None
+        if not text.strip() and not vision_pdf:
             yield _sse("error", {"id": pid, "analyze": True,
                                  "error": "テキストを抽出できませんでした"})
             return
 
         analysis = paper["analysis"] or {}
-        async for section, content in gemini.stream_sections(key, text):
+        async for section, content in gemini.stream_sections(key, text, pdf_bytes=vision_pdf):
             analysis[section] = content
             db.update_paper(pid, analysis=analysis)
             yield _sse("section", {"id": pid, "section": section, "content": content})
