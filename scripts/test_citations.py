@@ -95,17 +95,23 @@ jm = {"year": "2021", "title": "Medication adherence", "journal": "Circulation",
 check("著者A（1人）",
       fmt_reference({**jm, "authors": ["Ho, P. M."]}, "en", D),
       'Ho, P. M., 2021, "Medication adherence," *Circulation*, Volume 119, Issue 23, pp.3028-3035.')
-check("著者B（2人・andの前カンマなし）",
+check("著者B（2人・andの前カンマなし・2人目は末尾ピリオド）",
       fmt_reference({**jm, "authors": ["Ho, P. M.", "C. L. Bryson"]}, "en", D),
-      'Ho, P. M. and C. L. Bryson, 2021, "Medication adherence," *Circulation*, Volume 119, Issue 23, pp.3028-3035.')
-check("著者C（3人）",
+      'Ho, P. M. and C. L. Bryson., 2021, "Medication adherence," *Circulation*, Volume 119, Issue 23, pp.3028-3035.')
+check("著者C（3人・2人目以降は末尾ピリオド）",
       fmt_reference({**jm, "authors": ["Ho, P. M.", "C. L. Bryson", "J. S. Rumsfeld"]}, "en", D),
-      'Ho, P. M., C. L. Bryson and J. S. Rumsfeld, 2021, "Medication adherence," *Circulation*, '
+      'Ho, P. M., C. L. Bryson. and J. S. Rumsfeld., 2021, "Medication adherence," *Circulation*, '
       'Volume 119, Issue 23, pp.3028-3035.')
-check("著者D（4人以上・et al.イタリック）",
+check("著者D（4人以上・et al.イタリック・et al.直前はピリオドなし）",
       fmt_reference({**jm, "authors": ["Ho, P. M.", "C. L. Bryson", "J. S. Rumsfeld", "X. Y"]}, "en", D),
-      'Ho, P. M., C. L. Bryson and J. S. Rumsfeld *et al.*, 2021, "Medication adherence," *Circulation*, '
+      'Ho, P. M., C. L. Bryson. and J. S. Rumsfeld *et al.*, 2021, "Medication adherence," *Circulation*, '
       'Volume 119, Issue 23, pp.3028-3035.')
+check("著者2人目が組織名ならピリオドを付けない",
+      fmt_reference({"authors": ["World Health Organization", "World Bank"], "year": "2017",
+                     "title": "Tracking Universal Health Coverage: 2017 Global Monitoring Report",
+                     "place": "Geneva", "publisher": "WHO", "source_type": "book"}, "en", D),
+      "World Health Organization and World Bank, 2017, "
+      "*Tracking Universal Health Coverage: 2017 Global Monitoring Report*, Geneva: WHO.")
 check("本（イタリック+出版地:出版社）",
       fmt_reference({"authors": ["Maruyama, H."], "year": "2013", "title": "Nonformal Kyoiku",
                      "place": "Tokyo", "publisher": "Shinhyoron", "source_type": "book"}, "en", D),
@@ -120,11 +126,11 @@ abad = {"authors": ["Abad, G. R.", "P. G. Galleto"], "year": "2020",
         "url": "https://www.researchgate.net/publication/346575833"}
 check("標準形式（一覧のコピーボタンはこちら）",
       fmt_reference(abad, "en", datetime.date(2026, 4, 24)),
-      'Abad, G. R. and P. G. Galleto, 2020, "Alternative learning system program\'s implementation landscape '
+      'Abad, G. R. and P. G. Galleto., 2020, "Alternative learning system program\'s implementation landscape '
       'of a division in the Philippines," *Cypriot Journal of Educational Sciences*, Volume 15, Issue 5, pp.1078-1088.')
 check("URL版（切替用パターン②）",
       fmt_reference_url(abad, "en", datetime.date(2026, 4, 24)),
-      'Abad, G. R. and P. G. Galleto, 2020, "Alternative learning system program\'s implementation landscape '
+      'Abad, G. R. and P. G. Galleto., 2020, "Alternative learning system program\'s implementation landscape '
       'of a division in the Philippines"\n'
       "(https://www.researchgate.net/publication/346575833: Retrieved on 24 April 2026)")
 check("WebページはURL版なし（標準が既にパターン②）",
@@ -166,7 +172,12 @@ check("個人3語（カンマ無し）はイニシャル化",
 check("2著者フルネーム入力でも et al. は付かない",
       fmt_reference({"authors": ["Max Friedrich", "Yuhei Honda"], "year": "2024",
                      "title": "Waste", "journal": "J. Waste", "source_type": "journal"}, "en", D),
-      'Friedrich, M. and Y. Honda, 2024, "Waste," *J. Waste*.')
+      'Friedrich, M. and Y. Honda., 2024, "Waste," *J. Waste*.')
+check("出版社が Ltd. 等で終わってもピリオドを重ねない（実データ回帰）",
+      fmt_reference({"authors": ["Max Friedrich", "Yuhei Honda", "Silvie Palacios"], "year": "2024",
+                     "title": "ORGANIC WASTE SEPARATION FOR LIVESTOCK",
+                     "publisher": "Ranas Ltd.", "source_type": "report"}, "en", D),
+      'Friedrich, M., Y. Honda. and S. Palacios., 2024, "ORGANIC WASTE SEPARATION FOR LIVESTOCK," Ranas Ltd.')
 check("組織は full 表記（組織語を含む）",
       fmt_intext({"authors": ["Department of Education"], "year": "2024"}, "en"),
       "(Department of Education, 2024)")

@@ -12,7 +12,9 @@
 - 地の文引用（narrative）: ja「斎藤（1995年）」/ en「Aniasco(2024)」
 - 巻末ja: 読点区切り・「YYYY年」・巻号は「第X巻、Y号」・末尾は半角ピリオド
 - 巻末en: "Title," + *Journal*(イタリック) + Volume X, Issue Y, pp.A-B.
-  著者: 1人「Ho, P. M.」/ 2人「A and B」(カンマ無し) / 3人「A, B and C」/ 4人以上「A, B and C *et al.*」
+  著者: 1人「Ho, P. M.」/ 2人「A and B.」(カンマ無し) / 3人「A, B. and C.」/ 4人以上「A, B. and C *et al.*」
+  ※レギュのB/C/D例の通り、2人目以降の個人著者はファミリーネームの後にピリオド
+    （直後に et al. が続く著者と組織名には付けない）
 - Web資料（パターン②）: タイトルの後で必ず改行し（URL：取得日）を付ける
 - 個人著者が無い場合は発行組織名を著者に（Unknown/不明は出力しない）
 - イタリックは *〜* で表現（コピー時にフロントがHTML化/アスタリスク除去する）
@@ -152,21 +154,35 @@ def _initialize_en(author: str, invert: bool) -> str:
     return f"{family}, {initials}" if invert else f"{initials} {family}"
 
 
+def _dot(name: str) -> str:
+    """2人目以降の個人著者は末尾にピリオド（レギュB/C/D例: C. L. Bryson.）。
+    組織名・既にピリオドで終わる名前には付けない"""
+    if _is_org(name) or name.endswith("."):
+        return name
+    return name + "."
+
+
 def _authors_en_bib(authors):
-    """1人: Ho, P. M. / 2人: A and B / 3人: A, B and C / 4人以上: A, B and C *et al.*"""
+    """1人: Ho, P. M. / 2人: A and B. / 3人: A, B. and C. / 4人以上: A, B. and C *et al.*
+    （et al. が直後に続く著者にはピリオドを付けない: レギュD例）"""
     a = [_initialize_en(x, invert=(i == 0)) for i, x in enumerate(authors)]
     if len(a) == 1:
         return a[0]
     if len(a) == 2:
-        return f"{a[0]} and {a[1]}"
+        return f"{a[0]} and {_dot(a[1])}"
     if len(a) == 3:
-        return f"{a[0]}, {a[1]} and {a[2]}"
-    return f"{a[0]}, {a[1]} and {a[2]} *et al.*"
+        return f"{a[0]}, {_dot(a[1])} and {_dot(a[2])}"
+    return f"{a[0]}, {_dot(a[1])} and {a[2]} *et al.*"
 
 
 def _authors_ja_bib(authors):
     """全員フルネーム・「・」区切り・姓名の空白なし"""
     return "・".join(a.replace(" ", "").replace("　", "") for a in authors)
+
+
+def _finish(ref: str) -> str:
+    """末尾に半角ピリオド。既にピリオドで終わる場合は重ねない（"Ranas Ltd.." 防止）"""
+    return ref if ref.endswith(".") else ref + "."
 
 
 # ── 取得日 ────────────────────────────────────────────────────────────
@@ -229,7 +245,7 @@ def _reference_ja(m, accessed):
         if not (org_as_author and author_part == pub):
             parts.append(pub)
 
-    return "、".join(parts) + "."
+    return _finish("、".join(parts))
 
 
 # ── 巻末・英語 ────────────────────────────────────────────────────────
@@ -257,7 +273,7 @@ def _reference_en(m, accessed):
 
     if st in _BOOKLIKE:
         rest = [x for x in (f"*{ti}*", place_pub) if x]
-        return ", ".join(parts + rest) + "."
+        return _finish(", ".join(parts + rest))
 
     # journal / chapter / conference / report / webpage: タイトルは引用符
     rest = []
@@ -282,7 +298,7 @@ def _reference_en(m, accessed):
 
     title_part = f'"{ti},"' if rest else f'"{ti}"'
     ref = ", ".join(parts) + f", {title_part}" + (f" {', '.join(rest)}" if rest else "")
-    return ref + "."
+    return _finish(ref)
 
 
 # ── 公開API ──────────────────────────────────────────────────────────
