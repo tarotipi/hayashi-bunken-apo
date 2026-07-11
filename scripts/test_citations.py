@@ -178,6 +178,21 @@ check("出版社が Ltd. 等で終わってもピリオドを重ねない（実�
                      "title": "ORGANIC WASTE SEPARATION FOR LIVESTOCK",
                      "publisher": "Ranas Ltd.", "source_type": "report"}, "en", D),
       'Friedrich, M., Y. Honda. and S. Palacios., 2024, "ORGANIC WASTE SEPARATION FOR LIVESTOCK," Ranas Ltd.')
+
+# ── 回帰: 発行組織が著者を兼ねるとき、出版社として重ねない ──
+print("== 回帰: 組織が著者＝出版社のとき重複させない ==")
+check("en 組織が著者かつ出版社（RANAS…RANAS. にしない）",
+      fmt_reference({"authors": ["RANAS"], "year": "2023", "title": "Fact Sheet",
+                     "publisher": "RANAS", "source_type": "report"}, "en", D),
+      'RANAS, 2023, "Fact Sheet".')
+check("ja 組織が著者かつ出版社",
+      fmt_reference({"authors": ["外務省"], "year": "2011", "title": "白書",
+                     "publisher": "外務省", "source_type": "report"}, "ja", D),
+      "外務省、2011年、「白書」.")
+check("出版社が別組織なら従来どおり付く",
+      fmt_reference({"authors": ["RANAS"], "year": "2023", "title": "Fact Sheet",
+                     "publisher": "Eawag", "source_type": "report"}, "en", D),
+      'RANAS, 2023, "Fact Sheet," Eawag.')
 check("組織は full 表記（組織語を含む）",
       fmt_intext({"authors": ["Department of Education"], "year": "2024"}, "en"),
       "(Department of Education, 2024)")

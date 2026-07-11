@@ -219,7 +219,6 @@ def _reference_ja(m, accessed):
     authors = m.get("authors") or []
 
     author_part = _authors_ja_bib(authors) if authors else (_org_author(m) or "")
-    org_as_author = not authors and bool(author_part)
 
     # Web資料・報告書は「URLがある場合のみ」パターン②（URL有無で書式が反転しないように）
     if url and st in ("webpage", "report"):
@@ -241,8 +240,9 @@ def _reference_ja(m, accessed):
     if m.get("pages"):
         parts.append(f"pp.{m['pages']}")
 
+    # 発行組織が著者を兼ねているときは出版社として重ねない（「RANAS…RANAS.」の防止）
     if pub and st in ("book", "report", "webpage", "chapter", "conference"):
-        if not (org_as_author and author_part == pub):
+        if author_part.strip() != pub:
             parts.append(pub)
 
     return _finish("、".join(parts))
@@ -259,7 +259,6 @@ def _reference_en(m, accessed):
     authors = m.get("authors") or []
 
     author_part = _authors_en_bib(authors) if authors else (_org_author(m) or "")
-    org_as_author = not authors and bool(author_part)
 
     # Web資料・報告書は「URLがある場合のみ」パターン②（URL有無で書式が反転しないように）
     if url and st in ("webpage", "report"):
@@ -268,7 +267,8 @@ def _reference_en(m, accessed):
     parts = [p for p in (author_part,) if p]
     parts.append(_year_en(m))
 
-    pub_part = "" if (org_as_author and author_part == pub) else pub
+    # 発行組織が著者を兼ねているときは出版社として重ねない（「RANAS…Ranas Ltd.」の重複防止）
+    pub_part = "" if author_part.strip() == pub else pub
     place_pub = f"{place}: {pub_part}" if (place and pub_part) else pub_part
 
     if st in _BOOKLIKE:
