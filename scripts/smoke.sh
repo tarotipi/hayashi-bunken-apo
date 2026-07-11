@@ -8,10 +8,13 @@ ng()  { FAIL=$((FAIL+1)); echo "  ✗ $1"; }
 
 echo "== 1. 引用フォーマッタ単体テスト =="
 .venv/bin/python scripts/test_citations.py > /tmp/smoke_cite.log 2>&1 \
-  && ok "citations (21件)" || { ng "citations"; tail -5 /tmp/smoke_cite.log; }
+  && ok "citations" || { ng "citations"; tail -5 /tmp/smoke_cite.log; }
+command -v node > /dev/null && { node scripts/test_reflist.js > /tmp/smoke_reflist.log 2>&1 \
+  && ok "reflist（参考文献一括コピー）" || { ng "reflist"; tail -5 /tmp/smoke_reflist.log; }; }
 
 echo "== 2. JS/Python 構文チェック =="
-command -v node > /dev/null && { node --check static/main.js && ok "main.js 構文" || ng "main.js 構文"; }
+command -v node > /dev/null && { node --check static/main.js && node --check static/reflist.js \
+  && ok "main.js/reflist.js 構文" || ng "JS構文"; }
 .venv/bin/python -c "import main, db, gemini, sources, citations" 2>/tmp/smoke_import.log \
   && ok "Python import" || { ng "Python import"; cat /tmp/smoke_import.log; }
 

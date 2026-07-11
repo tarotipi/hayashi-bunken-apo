@@ -80,7 +80,9 @@ async function fetchFull(id) {
 }
 
 /* ══ フィルター・ソート ═════════════════════════════════════════════ */
-const firstAuthor = p => ((p.meta.authors || [])[0] || 'zzz').toLowerCase();
+// 著者順は整形済みの参考文献文字列で比較する（Geminiが "Max Friedrich" のように
+// 名→姓で返しても表記は "Friedrich, M." なので、表示と並び順が一致する）
+const firstAuthor = p => ((p.reference || '').trim() || (p.meta.authors || [])[0] || 'zzz').toLowerCase();
 const SORTS = {
   added_desc: (a, b) => (b.added_at || '').localeCompare(a.added_at || ''),
   added_asc:  (a, b) => (a.added_at || '').localeCompare(b.added_at || ''),
@@ -490,6 +492,12 @@ function citeView(p) {
     <div class="cite-label">本文中引用（地の文）<span class="cite-note">「${escapeHtml(p.intext_sub)}によると、…」のように文頭で使う形</span></div>
     <div class="cite-box sub"><span class="cite-text">${escapeHtml(p.intext_sub)}</span>
       <button class="btn-icon" data-action="copy-intext-sub" data-id="${p.id}">📋</button></div>`;
+  }
+  const m = p.meta || {};
+  if (!manual && !(m.authors || []).length && !m.publisher && !m.journal) {
+    html += `
+    <div class="memo-hint">⚠️ 著者・発行組織が未取得のため参考文献が不完全です（年から始まる表記になります）。
+      「フル」タブでメタデータを編集するか、「🔍 AIで不明を補完」をお試しください</div>`;
   }
   html += `
     <div class="cite-label">参考文献リスト（標準）</div>
@@ -949,23 +957,20 @@ async function purgePaper(id) {
   showToast('完全に削除しました');
 }
 
-/* 参考文献一括コピー（表示中・英語→日本語・第1著者ABC順・空行区切り）
+/* 参考文献一括コピー（表示中・日本語→英語・著者表記順・空行区切り）
+   組み立てロジックは static/reflist.js（同一著者同年の a/b 添字もそこで付く）
    langFilter: 'all' | 'ja'（日本語のみ） | 'en'（英語のみ） */
 const isJaPaper = p => (p.analysis || {}).language === 'ja'
   || /[぀-ヿ一-鿿]/.test(((p.meta || {}).authors || []).join('') + (p.reference || ''));
 
 function exportReferences(langFilter = 'all') {
-  let list = visiblePapers().filter(p => p.reference);
-  if (langFilter === 'ja') list = list.filter(isJaPaper);
-  if (langFilter === 'en') list = list.filter(p => !isJaPaper(p));
-  if (list.length === 0) { showToast('コピーする文献がありません'); return; }
-  const sorted = [
-    ...list.filter(p => !isJaPaper(p)).sort((x, y) => firstAuthor(x).localeCompare(firstAuthor(y))),
-    ...list.filter(isJaPaper).sort((x, y) => firstAuthor(x).localeCompare(firstAuthor(y), 'ja')),
-  ];
-  const label = { all: '', ja: '・日本語のみ', en: '・英語のみ' }[langFilter];
-  copyCitation(sorted.map(p => p.reference).join('\n\n'), null,
-    `参考文献リスト ${sorted.length}件をコピーしました（ABC順${label}）`);
+  const items = visiblePapers().filter(p => p.reference)
+    .map(p => ({ reference: p.reference, ja: isJaPaper(p) }));
+  const { text, count } = RefList.build(items, langFilter);
+  if (count === 0) { showToast('コピーする文献がありません'); return; }
+  const label = { all: '・日本語→英語', ja: '・日本語のみ', en: '・英語のみ' }[langFilter];
+  copyCitation(text, null,
+    `参考文献リスト ${count}件をコピーしました（著者順${label}）`);
 }
 
 /* ══ 設定モーダル ═══════════════════════════════════════════════════ */
