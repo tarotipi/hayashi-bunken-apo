@@ -174,7 +174,7 @@ main { max-width: 1080px; margin: 0 auto; padding: 18px 16px; }
 .marker-swatch.clear { background: #f1f5f9; color: var(--muted); font-size: 11px;
   display: flex; align-items: center; justify-content: center; border-color: var(--border); }
 
-/* ── factの根拠原文ポップアップ（通常は非表示・必要な時だけ描く） ── */
+/* ── 事実(memo)の根拠原文ポップアップ（通常は非表示・必要な時だけ描く） ── */
 .quote-pop { position: absolute; z-index: 200; width: min(340px, 90vw); padding: 10px;
   background: #fff; border: 1px solid var(--border); border-radius: 10px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, .16); }
@@ -276,6 +276,29 @@ main { max-width: 1080px; margin: 0 auto; padding: 18px 16px; }
 .memo-hint { font-size: 10.5px; color: #94a3b8; margin-top: 4px; }
 .error-banner { background: #fef2f2; border: 1px solid #fca5a5; color: #b91c1c; font-size: 12px;
   border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+
+/* 関連文献（資料同士のつながり） */
+#detail-links { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; }
+.link-list { list-style: none; padding: 0; margin: 4px 0; }
+.link-list li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 4px 0; font-size: 12.5px; }
+.link-chip-title { border: 1px solid var(--border); background: #f8fafc; color: var(--accent);
+  cursor: pointer; font-size: 12px; padding: 2px 10px; border-radius: 12px; text-align: left; }
+.link-chip-title:hover { background: #eff6ff; }
+.link-chip-title:disabled { color: var(--muted); cursor: default; background: #f1f5f9; }
+.link-note { color: var(--muted); font-size: 11.5px; }
+.link-list.backlinks .link-chip-title { color: #64748b; }
+
+.link-pop { position: absolute; z-index: 200; width: min(320px, 90vw); padding: 10px;
+  background: #fff; border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .16); }
+.link-pop input[type="text"] { width: 100%; padding: 6px 8px; border: 1px solid var(--border);
+  border-radius: 6px; font-size: 12.5px; margin-bottom: 6px; }
+.link-search-results { max-height: 160px; overflow-y: auto; margin-bottom: 6px; }
+.link-search-item { padding: 5px 8px; font-size: 12.5px; cursor: pointer; border-radius: 6px; }
+.link-search-item:hover { background: #f1f5f9; }
+.link-search-item.picked { background: #dbeafe; color: #1d4ed8; }
+.link-pop .meta-form-actions { margin-top: 4px; }
 
 /* ── 設定モーダル ─────────────────────────────────── */
 .modal h2 { font-size: 16px; margin-bottom: 16px; }

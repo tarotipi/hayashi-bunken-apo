@@ -11,6 +11,8 @@ echo "== 1. 引用フォーマッタ単体テスト =="
   && ok "citations" || { ng "citations"; tail -5 /tmp/smoke_cite.log; }
 command -v node > /dev/null && { node scripts/test_reflist.js > /tmp/smoke_reflist.log 2>&1 \
   && ok "reflist（参考文献一括コピー）" || { ng "reflist"; tail -5 /tmp/smoke_reflist.log; }; }
+.venv/bin/python scripts/test_links.py > /tmp/smoke_links.log 2>&1 \
+  && ok "links（文献同士の関連付け）" || { ng "links"; tail -5 /tmp/smoke_links.log; }
 
 echo "== 2. JS/Python 構文チェック =="
 command -v node > /dev/null && { node --check static/main.js && node --check static/reflist.js \

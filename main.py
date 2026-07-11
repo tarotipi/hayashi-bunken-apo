@@ -155,6 +155,7 @@ def new_paper(han: str, meta: Optional[dict] = None, analysis: Optional[dict] = 
         **c,
         "memo":      "",
         "tags":      tags or [],
+        "links":     [],
         "status":    status,
         "added_at":  datetime.datetime.now().isoformat(),
     }
@@ -244,6 +245,7 @@ class ManualPaper(BaseModel):
     han: str
     title: str
     authors: Optional[list] = None
+    author_kana: Optional[str] = None
     year: Optional[str] = None
     source_type: Optional[str] = None
     journal: Optional[str] = None
@@ -264,7 +266,7 @@ def create_manual_paper(body: ManualPaper):
         return err(400, "タイトルは必須です")
 
     meta = {"title": title, "source_type": (body.source_type or "book")}
-    for k in ("year", "journal", "publisher", "volume", "issue", "pages", "url", "doi"):
+    for k in ("author_kana", "year", "journal", "publisher", "volume", "issue", "pages", "url", "doi"):
         v = (getattr(body, k, None) or "").strip()
         if v:
             meta[k] = v
@@ -304,7 +306,7 @@ async def patch_paper(pid: str, request: Request):
         db.set_trashed(pid, bool(body["trashed"]))
     if "meta" in body and isinstance(body["meta"], dict):
         # メタデータの手動編集（不明項目の補完など）。部分マージ
-        allowed = {"title", "authors", "year", "journal", "volume", "issue",
+        allowed = {"title", "authors", "author_kana", "year", "journal", "volume", "issue",
                    "pages", "doi", "publisher", "url", "source_type", "keywords"}
         edited = {k for k in body["meta"] if k in allowed}
         merged = {**paper["meta"], **{k: v for k, v in body["meta"].items() if k in allowed}}
@@ -348,6 +350,40 @@ def remove_paper(pid: str):
     """完全削除（PDF・サムネも消える）。通常の削除はPATCH trashed=true（ゴミ箱行き）"""
     db.delete_paper(pid)
     return {"ok": True}
+
+
+@app.post("/api/papers/{pid}/links")
+async def add_paper_link(pid: str, request: Request):
+    """他の文献との関連付けを追加（例:「この文献の参考文献に載っていた」）。
+    片方向保存。逆方向（backlink）はフロントで全件スキャンして表示する"""
+    paper = db.get_paper(pid)
+    if not paper:
+        return err(404, "not found")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    target_id = str(body.get("target_id") or "").strip()
+    if not target_id:
+        return err(400, "target_idを指定してください")
+    if target_id == pid:
+        return err(400, "自分自身には関連付けできません")
+    target = db.get_paper(target_id)
+    if not target:
+        return err(404, "関連付け先の文献が見つかりません")
+    note = str(body.get("note") or "").strip()
+    title = (target["meta"] or {}).get("title") or ""
+    links = db.add_link(pid, target_id, note, title)
+    return {"links": links}
+
+
+@app.delete("/api/papers/{pid}/links/{target_id}")
+def remove_paper_link(pid: str, target_id: str):
+    paper = db.get_paper(pid)
+    if not paper:
+        return err(404, "not found")
+    links = db.remove_link(pid, target_id)
+    return {"links": links}
 
 
 # ── 新規エンドポイント ─────────────────────────────────────────────────

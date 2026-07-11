@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS papers (
   notes      TEXT NOT NULL DEFAULT '{}',
   tags       TEXT NOT NULL DEFAULT '[]',
   marker     TEXT DEFAULT '',
+  links      TEXT NOT NULL DEFAULT '[]',
   status     TEXT DEFAULT 'done',
   has_pdf    INTEGER NOT NULL DEFAULT 0,
   deleted_at TEXT,
@@ -53,6 +54,7 @@ _MIGRATIONS = {
     "intext_sub":    "ALTER TABLE papers ADD COLUMN intext_sub TEXT DEFAULT ''",
     "reference_url": "ALTER TABLE papers ADD COLUMN reference_url TEXT DEFAULT ''",
     "marker":        "ALTER TABLE papers ADD COLUMN marker TEXT DEFAULT ''",
+    "links":         "ALTER TABLE papers ADD COLUMN links TEXT NOT NULL DEFAULT '[]'",
 }
 
 
@@ -110,6 +112,7 @@ def _to_dict(row):
         "notes":      json.loads(row["notes"] or "{}"),
         "tags":       json.loads(row["tags"] or "[]"),
         "marker":     row["marker"] or "",
+        "links":      json.loads(row["links"] or "[]"),
         "status":     row["status"],
         "has_pdf":    bool(row["has_pdf"]),
         "deleted_at": row["deleted_at"],
@@ -162,11 +165,49 @@ def set_trashed(pid, trashed: bool):
 
 
 def delete_paper(pid):
-    """完全削除（PDF・サムネイルも消す）"""
+    """完全削除（PDF・サムネイルも消す）。他文献からこの論文への関連付けも掃除する"""
     with _connect() as con:
         con.execute("DELETE FROM papers WHERE id=?", (pid,))
     pdf_path(pid).unlink(missing_ok=True)
     thumb_path(pid).unlink(missing_ok=True)
+    _purge_links_to(pid)
+
+
+# ── 文献同士の関連付け（links） ─────────────────────────────────────────
+# 片方向（pid → target_id）に note（関連の内容。例:「この文献の参考文献に載っていた」）
+# を付けて保存する。逆向き（backlink）は保存せず、表示側で一覧をスキャンして算出する。
+# title は保存時点のスナップショット（相手がゴミ箱に入っても名前を出せるように）。
+def add_link(pid: str, target_id: str, note: str = "", title: str = ""):
+    """関連付けを追加（同じtarget_idが既にあれば上書き）。戻り値: 更新後のlinks"""
+    p = get_paper(pid)
+    if not p:
+        return None
+    links = [l for l in p["links"] if l.get("id") != target_id]
+    links.append({"id": target_id, "note": note, "title": title,
+                  "added_at": datetime.datetime.now().isoformat()})
+    update_paper(pid, links=links)
+    return links
+
+
+def remove_link(pid: str, target_id: str):
+    """関連付けを削除。戻り値: 更新後のlinks"""
+    p = get_paper(pid)
+    if not p:
+        return None
+    links = [l for l in p["links"] if l.get("id") != target_id]
+    update_paper(pid, links=links)
+    return links
+
+
+def _purge_links_to(target_id: str):
+    """完全削除された論文への関連付けを、全文献から取り除く（宙ぶらりん参照の防止）"""
+    with _connect() as con:
+        rows = con.execute(
+            "SELECT id, links FROM papers WHERE links LIKE ?", (f'%{target_id}%',)).fetchall()
+        for row in rows:
+            links = [l for l in json.loads(row["links"] or "[]") if l.get("id") != target_id]
+            con.execute("UPDATE papers SET links=? WHERE id=?",
+                        (json.dumps(links, ensure_ascii=False), row["id"]))
 
 
 # ── 班のカスタマイズ（teams） ───────────────────────────────────────────
