@@ -37,6 +37,7 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 | Geminiプロンプト・モデル・リトライ | `gemini.py`（`MODEL_META` / `MODEL_ANALYSIS` 定数、`_META_PROMPT` / `_SECTIONS_PROMPT`） |
 | 引用フォーマット（本文引用・参考文献） | `citations.py` ＋ **必ず** `scripts/test_citations.py` を更新して実行 |
 | 参考文献一括コピー（並び順・見出し・a/b添字） | `static/reflist.js` ＋ `scripts/test_reflist.js`（node実行） |
+| メモ3枠（事実/疑問/やること）・関連文献 | `static/main.js`（memoView / linksView）＋ `db.py` links ＋ `scripts/test_links.py` |
 | AI補完・未確認マーク | `gemini.py: enrich_meta`（検索グラウンディング）・main.py `/enrich`・main.js `runEnrich` |
 | サイドバー・ナビ | 両テンプレートの `#sidebar` + style.css（YouTube風レール） |
 | APIエンドポイント・SSEイベント | `main.py` |
@@ -56,7 +57,9 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
   フロントは EventSource ではなく fetch+ReadableStream で購読（POSTのため）
 - **ストレージ**: `DATA_DIR` 環境変数（デフォルト: プロジェクトdir）配下に papers.db / files/（元PDF）/ thumbs/（1ページ目サムネ）。Railwayではボリュームを DATA_DIR に向ける
 - **ゴミ箱**: PATCH `{"trashed": true/false}` で deleted_at を設定/解除。DELETE は完全削除（ファイルも消える）。一覧は `?trash=1` でゴミ箱、`?light=1` で analysis 省略版（一覧表示用）
-- **UI**: リスト/ギャラリー切替＋詳細モーダル（タブ: メモ/フル/引用）。一覧は light データ、詳細は `GET /api/papers/{id}` で遅延取得。メモは memo(fact)＋notes JSON(question=why / relation=conceptualization) の3枠
+- **UI**: リスト/ギャラリー切替＋詳細モーダル（タブ: メモ/フル/引用）。一覧は light データ、詳細は `GET /api/papers/{id}` で遅延取得。メモ3枠は **事実 / 疑問 / やること**（保存キー: memo列 ＋ notes JSON の question・todo。旧 relation は廃止＝関連性は下の links が担当。旧fact/why/conceptualizationのラベルは廃止）。事実欄はダブルクリックで根拠原文（notes.quote）を貼れる
+- **関連文献（links）**: 「この文献の参考文献に載っていた」等の資料同士のつながり。`papers.links` JSON配列 `[{id, note, title, added_at}]`。**片方向保存**（A→B）で、逆向き（Bを参照している文献）はDBに持たず一覧をスキャンして表示。titleは保存時のスナップショット（相手がゴミ箱でも名前を出すため）。API: POST `/api/papers/{id}/links`（target_id, note）／DELETE `/api/papers/{id}/links/{target_id}`。完全削除時は `db._purge_links_to()` が他文献の参照も掃除する。テスト: `scripts/test_links.py`（一時DATA_DIRで実行・本番DBを汚さない）
+- **author_kana（第1著者の読み）**: 日本語文献を巻末で「あいうえお順」に並べるためのフィールド（漢字では読み順にできない。例: JICA→ジャイカの位置）。1段目のGeminiが日本語文献のときだけ返す（追加コールなし）／メタ編集・AI補完でも埋められる。引用文字列そのものには使わない（並び順専用）
 - **トークン節約方針（ユーザー指示・重要）**: ①非論文(doc_kind≠paper)は8セクション解析をスキップし1段目のkey_pointsで完結 ②アップロードのmode=lightで2段目省略、後追いは `POST /api/papers/{id}/analyze/stream` ③要約は200字以内。新機能追加時もGemini呼び出し回数・出力量を増やさないこと
 - **doc_kind / emoji / display_tags / key_points** は1段目のJSONで一括取得（追加コールしない）。tags列（表示用2ワード、PATCHで編集可）
 - **PATCH meta**（部分マージ・許可キーのみ）で手動メタデータ補完→引用文字列は自動再生成。PDFは既定inline表示（?dl=1でDL）
@@ -64,7 +67,8 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 - **APIキー解決順**: `X-API-Key` ヘッダー > `GOOGLE_API_KEY` 環境変数。サーバーに保存しない
 - **DB**: sqlite3直（ORMなし）。meta/analysisはJSON TEXTカラム。起動時に papers.json 自動取込（初回）と引用フォーマット再生成（冪等）が走る
 - **引用フォーマットの正は「巻末参考文献について.pdf」（2026-04-13、最新レギュ）**。矛盾時は 最新レギュ > 2019マニュアル > 先輩実例 の順（ユーザー確認済み）。本文中: ja（斎藤、1995年）全角 / en (Ho, 2021) 半角・年なし。地の文（intext_sub）: 斎藤（1995年）/ Aniasco(2024)。巻末ja: 第X巻、Y号・末尾半角ピリオド・Web資料はURL前改行のパターン②。巻末en: Volume X, Issue Y・著者2人「A and B.」・3人「A, B. and C.」・4人以上「A, B. and C *et al.*」（**レギュB/C/D例の通り2人目以降の個人著者は末尾ピリオド**。et al. 直前と組織名には付けない）・(URL: Retrieved on 5 December 2025)。末尾ピリオドは重ねない（出版社 "Ranas Ltd." 等の対策、citations.py `_finish`）。URL付き文献は reference_url（パターン②）も自動生成し引用タブで切替コピー。個人著者が無い場合は発行組織名（Unknown禁止）。custom-style-*.cslと2019マニュアルは歴史的参照
-- **参考文献一括コピーは `static/reflist.js`**（DOM非依存、テストは `node scripts/test_reflist.js`・smoke.sh組み込み済み）: 日本語文献→英語文献の順（2025年度先輩実例準拠）・両方あるときは＜日本語文献＞/＜英語文献＞見出し・グループ内は整形済み参考文献文字列で整列（meta.authors[0]で並べない。名→姓順のフルネームでも表記と並びが一致するように）・同一著者同年は 2016a年 / 2021a, の添字をコピー時に自動付与（DBのreference自体には付かない＝本文中引用コピーには反映されない）
+- **参考文献一括コピーは `static/reflist.js`**（DOM非依存、テストは `node scripts/test_reflist.js`・smoke.sh組み込み済み）: 日本語文献→英語文献の順（2025年度先輩実例準拠）・両方あるときは＜日本語文献＞/＜英語文献＞見出し・**日本語は author_kana の読みであいうえお順**（読み未設定の件数を数えてコピー時のトーストで警告）・**英語は整形済み参考文献文字列でABC順**（meta.authors[0]で並べない。名→姓順のフルネームでも表記と並びが一致するように）・同一著者同年は 2016a年 / 2021a, の添字をコピー時に自動付与（DBのreference自体には付かない＝本文中引用コピーには反映されない）
+- **字下げはやらない**（ユーザー方針）: 巻末の「2行目以降 全角3マス字下げ」はWord側の作業。コピー文字列にインデントを混ぜると調整が面倒になるため、プレーンテキストのまま出す
 - **リッチコピー**: main.js copyCitation が text/html（*〜*→<i>）+ text/plain（アスタリスク除去）を同時書き込み。引用系コピーは必ずこれを使う
 - **URLアップロードは入力URLを常に保存**（Geminiの推測urlで上書きしない）。外部取得はブラウザUA（sources.py `_HTTP`）。bot拒否(403)は `BlockedError`→PDF直アップロード案内
 - **班デザイン**: teams.js が起動時に `/api/teams` を読み CSS変数(--a等)と班名(フィルターチップ)を全体反映。特定班フィルター中は `#team-banner` にバナー。画像は `/team-assets/{han}_{icon|cover}.{ext}`。`?design=1` で設定モーダル直開き
@@ -109,6 +113,6 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 ## 残タスク・ロードマップ
 
 - 読了ステータス・自由タグ・ダークモード（project_v2.md「面白いアイデア」「LOW」参照）
-- 参考文献エクスポートの混合ソート設定切替
-- 同一著者・同年の文献が複数あるときの a/b 添字（2016a/2016b）は未実装
+- a/b添字は**一括コピーのときだけ**付く。本文中引用（intext）には反映されないので、同一著者・同年を2本引くときは本文側を手で `2016a年` に直す必要がある（DB全体で添字を確定してintextにも入れる案は未実装）
+- 既存データの author_kana は空。新規取り込み分はGeminiが埋めるが、既存の日本語文献は手動 or AI補完で埋める
 - 全データバックアップのワンクリックエクスポート、アップロード時の重複検知は未実装（提案止まり）
