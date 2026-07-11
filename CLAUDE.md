@@ -36,6 +36,7 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 | ページ骨格・モーダルHTML | `templates/index.html` |
 | Geminiプロンプト・モデル・リトライ | `gemini.py`（`MODEL_META` / `MODEL_ANALYSIS` 定数、`_META_PROMPT` / `_SECTIONS_PROMPT`） |
 | 引用フォーマット（本文引用・参考文献） | `citations.py` ＋ **必ず** `scripts/test_citations.py` を更新して実行 |
+| 参考文献一括コピー（並び順・見出し・a/b添字） | `static/reflist.js` ＋ `scripts/test_reflist.js`（node実行） |
 | AI補完・未確認マーク | `gemini.py: enrich_meta`（検索グラウンディング）・main.py `/enrich`・main.js `runEnrich` |
 | サイドバー・ナビ | 両テンプレートの `#sidebar` + style.css（YouTube風レール） |
 | APIエンドポイント・SSEイベント | `main.py` |
@@ -62,7 +63,8 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 - **Gemini 2段階**: ①メタデータ+テーマ+要約（flash-lite→503時flashフォールバック）②残り8セクションをJSONLストリーム（flash、thinkingデフォルトON）。パーサは `raw_decode` ベース（モデルがJSON内に改行を入れるため行分割禁止）
 - **APIキー解決順**: `X-API-Key` ヘッダー > `GOOGLE_API_KEY` 環境変数。サーバーに保存しない
 - **DB**: sqlite3直（ORMなし）。meta/analysisはJSON TEXTカラム。起動時に papers.json 自動取込（初回）と引用フォーマット再生成（冪等）が走る
-- **引用フォーマットの正は「巻末参考文献について.pdf」（2026-04-13、最新レギュ）**。矛盾時は 最新レギュ > 2019マニュアル > 先輩実例 の順（ユーザー確認済み）。本文中: ja（斎藤、1995年）全角 / en (Ho, 2021) 半角・年なし。地の文（intext_sub）: 斎藤（1995年）/ Aniasco(2024)。巻末ja: 第X巻、Y号・末尾半角ピリオド・Web資料はURL前改行のパターン②。巻末en: Volume X, Issue Y・著者2人「A and B」・4人以上「A, B and C *et al.*」・(URL: Retrieved on 5 December 2025)。URL付き文献は reference_url（パターン②）も自動生成し引用タブで切替コピー。個人著者が無い場合は発行組織名（Unknown禁止）。custom-style-*.cslと2019マニュアルは歴史的参照
+- **引用フォーマットの正は「巻末参考文献について.pdf」（2026-04-13、最新レギュ）**。矛盾時は 最新レギュ > 2019マニュアル > 先輩実例 の順（ユーザー確認済み）。本文中: ja（斎藤、1995年）全角 / en (Ho, 2021) 半角・年なし。地の文（intext_sub）: 斎藤（1995年）/ Aniasco(2024)。巻末ja: 第X巻、Y号・末尾半角ピリオド・Web資料はURL前改行のパターン②。巻末en: Volume X, Issue Y・著者2人「A and B.」・3人「A, B. and C.」・4人以上「A, B. and C *et al.*」（**レギュB/C/D例の通り2人目以降の個人著者は末尾ピリオド**。et al. 直前と組織名には付けない）・(URL: Retrieved on 5 December 2025)。末尾ピリオドは重ねない（出版社 "Ranas Ltd." 等の対策、citations.py `_finish`）。URL付き文献は reference_url（パターン②）も自動生成し引用タブで切替コピー。個人著者が無い場合は発行組織名（Unknown禁止）。custom-style-*.cslと2019マニュアルは歴史的参照
+- **参考文献一括コピーは `static/reflist.js`**（DOM非依存、テストは `node scripts/test_reflist.js`・smoke.sh組み込み済み）: 日本語文献→英語文献の順（2025年度先輩実例準拠）・両方あるときは＜日本語文献＞/＜英語文献＞見出し・グループ内は整形済み参考文献文字列で整列（meta.authors[0]で並べない。名→姓順のフルネームでも表記と並びが一致するように）・同一著者同年は 2016a年 / 2021a, の添字をコピー時に自動付与（DBのreference自体には付かない＝本文中引用コピーには反映されない）
 - **リッチコピー**: main.js copyCitation が text/html（*〜*→<i>）+ text/plain（アスタリスク除去）を同時書き込み。引用系コピーは必ずこれを使う
 - **URLアップロードは入力URLを常に保存**（Geminiの推測urlで上書きしない）。外部取得はブラウザUA（sources.py `_HTTP`）。bot拒否(403)は `BlockedError`→PDF直アップロード案内
 - **班デザイン**: teams.js が起動時に `/api/teams` を読み CSS変数(--a等)と班名(フィルターチップ)を全体反映。特定班フィルター中は `#team-banner` にバナー。画像は `/team-assets/{han}_{icon|cover}.{ext}`。`?design=1` で設定モーダル直開き
