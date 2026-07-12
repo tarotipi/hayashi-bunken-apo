@@ -87,7 +87,10 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
   - 同一著者・同一年は `2024a, 2024b`（コピー時に自動付与。DBのreference自体には付かない）
   - **1文献＝1行**（空行を挟まない）。コピー時は `citationToHtml` が1行ずつ `<div>` で包むので、**Wordに貼ると文献ごとに独立した段落**になる
 - **字下げはやらない**（ユーザー方針）: ぶら下げインデントはWord側の作業。コピー文字列にインデントを混ぜない
-- **bot拒否サイトの救済**: URL取得が403等で弾かれたら（ChatGPT/Geminiでは開けるのにアプリで開けないケース）、`gemini.meta_from_url()` がGoogle検索グラウンディングでメタデータを取りにいく（main.py `_stream_blocked_url`）。本文が無いので8セクション解析は不可だが、参考文献と要約は作れる
+- **書誌情報は「推測しない経路」を最優先する**（`sources.resolve_url`。これを怠ってPubMedの著者が"PubMed"、ResearchGate経由で"Mirzaei_Alavijeh"になる事故が起きた）:
+  1. arXiv API → 2. URL内のDOI → CrossRef → 3. **ScienceDirectのPII**（`/pii/S…`）→ `sources.pii_to_doi()` がCrossRefの`alternative-id`でDOIに変換 → CrossRef（**403のページを一度も開かずに解決できる**）→ 4. ページの **`citation_*` メタタグ**（`sources.extract_citation_meta()`。PubMed/Springer/Wiley/J-STAGE等が正しい書誌情報を機械可読で公開している。DOIがあればCrossRefで裏取り）→ 5. どれも無ければGeminiに任せる
+  - `fetch_url_general` の戻り値は `(text, pdf, citation_meta)` の3つ
+- **bot拒否サイトの救済**: URL取得が403等で弾かれたら（ChatGPT/Geminiでは開けるのにアプリで開けないケース）、`gemini.meta_from_url()` がGoogle検索グラウンディングでメタデータを取り、**さらに `main._verify_with_crossref()` がDOI／タイトルでCrossRefを引き直して確定させる**（AIの推測をそのまま使わない）。本文が無いので8セクション解析は不可だが、参考文献と要約は作れる
 - **リッチコピー**: main.js copyCitation が text/html（*〜*→<i>）+ text/plain（アスタリスク除去）を同時書き込み。引用系コピーは必ずこれを使う
 - **URLアップロードは入力URLを常に保存**（Geminiの推測urlで上書きしない）。外部取得はブラウザUA（sources.py `_HTTP`）。bot拒否(403)は `BlockedError`→PDF直アップロード案内
 - **班デザイン**: teams.js が起動時に `/api/teams` を読み CSS変数(--a等)と班名(フィルターチップ)を全体反映。特定班フィルター中は `#team-banner` にバナー。画像は `/team-assets/{han}_{icon|cover}.{ext}`。`?design=1` で設定モーダル直開き

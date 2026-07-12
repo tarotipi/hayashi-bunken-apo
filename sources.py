@@ -114,8 +114,11 @@ def make_thumbnail(data: bytes, out_path, width: int = 320):
 
 # ── 著者名フォーマット ─────────────────────────────────────────────────
 def _fmt_author(given: str, family: str, invert: bool) -> str:
-    """Gemini抽出と同じ形式：1人目 "Last, F. M."、2人目以降 "F. M. Last" """
-    initials = " ".join(f"{w[0]}." for w in (given or "").split() if w)
+    """Gemini抽出と同じ形式：1人目 "Last, F. M."、2人目以降 "F. M. Last"
+    複合名は "Hans-Joachim" → "H.-J." のようにハイフンを保つ"""
+    initials = " ".join(
+        "-".join(f"{p[0]}." for p in w.split("-") if p)
+        for w in (given or "").split() if w)
     if not initials:
         return family
     return f"{family}, {initials}" if invert else f"{initials} {family}"
@@ -173,11 +176,71 @@ def detect_doi(url: str):
 
 _CROSSREF_TYPES = {
     "journal-article": "journal",
+    "posted-content": "journal",     # プレプリント
     "book": "book",
     "monograph": "book",
     "book-chapter": "chapter",
-    "proceedings-article": "conference",
+    "proceedings-article": "chapter",
+    "report": "report",
+    "report-component": "report",
+    "dissertation": "thesis",
 }
+
+# ScienceDirect（Elsevier）の記事URLに入っている PII（例: /pii/S2405844025024776）。
+# このサイトはbotを403で弾くが、CrossRefが PII を alternative-id として持っているので
+# PII → DOI → CrossRef と辿れば、ページを1度も開かずに正確なメタデータが取れる。
+_PII_RE = re.compile(r"/pii/(S\d{4}[0-9X]{9,})", re.I)
+
+
+def detect_pii(url: str):
+    m = _PII_RE.search(url or "")
+    return m.group(1).upper() if m else None
+
+
+def _norm_title(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+async def crossref_by_title(title: str):
+    """タイトルからCrossRefの正式な書誌情報を引く（見つからなければ None）。
+
+    bot拒否サイト（ResearchGate等）ではGeminiの検索でタイトルしか分からないことがある。
+    そのタイトルでCrossRefを引き直せば、著者・誌名・巻号ページを推測なしで確定できる
+    （実際、ResearchGateのURLスラッグをそのまま使って著者が "Mirzaei_Alavijeh" と
+      アンダースコア入りになる事故が起きた）。別論文を掴まないようタイトル一致を検証する。
+    """
+    title = (title or "").strip()
+    if len(title) < 12:
+        return None
+    try:
+        async with httpx.AsyncClient(**_HTTP) as client:
+            res = await client.get("https://api.crossref.org/works",
+                                   params={"query.bibliographic": title, "rows": 3})
+            res.raise_for_status()
+        items = res.json()["message"]["items"]
+    except Exception as e:
+        print(f"⚠ CrossRefのタイトル検索に失敗: {e}")
+        return None
+    want = _norm_title(title)
+    for it in items:
+        got = _norm_title((it.get("title") or [""])[0])
+        if got and (got == want or got.startswith(want[:60]) or want.startswith(got[:60])):
+            return it.get("DOI")
+    return None
+
+
+async def pii_to_doi(pii: str):
+    """PII（Elsevier）→ DOI。CrossRefの alternative-id 検索。見つからなければ None"""
+    try:
+        async with httpx.AsyncClient(**_HTTP) as client:
+            res = await client.get("https://api.crossref.org/works",
+                                   params={"filter": f"alternative-id:{pii}", "rows": 1})
+            res.raise_for_status()
+        items = res.json()["message"]["items"]
+        return items[0].get("DOI") if items else None
+    except Exception as e:
+        print(f"⚠ PII→DOI 解決に失敗 ({pii}): {e}")
+        return None
 
 
 async def fetch_crossref_meta(doi: str):
@@ -215,10 +278,101 @@ async def fetch_crossref_meta(doi: str):
         "keywords": m.get("subject") or [],
         "source_type": _CROSSREF_TYPES.get(m.get("type"), "journal"),
         "publisher": m.get("publisher"),
+        "place": m.get("publisher-location"),
         "url": m.get("URL") or f"https://doi.org/{doi}",
         "summary_ja": None,
     }
     return meta, abstract
+
+
+# ── 学術サイトの citation_* メタタグ（Highwire Press タグ） ──────────────
+# PubMed・ScienceDirect・Springer・Wiley・J-STAGE等は、正しい書誌情報を
+# <meta name="citation_author"> 等で機械可読に公開している。これを読めば
+# Geminiに推測させる必要が無い（実際、これを使わなかったせいでPubMedの著者が
+# サイト名の "PubMed" になってしまっていた）。
+_CITATION_TAGS = {
+    "citation_title": "title",
+    "citation_journal_title": "journal",
+    "citation_conference_title": "journal",
+    "citation_volume": "volume",
+    "citation_issue": "issue",
+    "citation_doi": "doi",
+    "citation_publisher": "publisher",
+    "citation_dissertation_institution": "publisher",
+    "citation_technical_report_institution": "publisher",
+}
+_YEAR_IN_DATE_RE = re.compile(r"(\d{4})")
+
+
+def _parse_citation_author(raw: str):
+    """citation_author の値 → (given, family)
+    "Mosler HJ" / "Mosler, Hans-Joachim" / "Hans-Joachim Mosler" のどれでも扱う"""
+    raw = (raw or "").strip().rstrip(";,")
+    if not raw:
+        return None
+    if "," in raw:
+        family, given = [s.strip() for s in raw.split(",", 1)]
+        return given, family
+    words = raw.split()
+    if len(words) == 1:
+        return "", words[0]
+    last = words[-1]
+    # "Mosler HJ" 形式（末尾がイニシャルの塊）
+    if last.isupper() and len(last) <= 3 and last.isalpha():
+        return " ".join(last), " ".join(words[:-1])
+    return " ".join(words[:-1]), last
+
+
+def extract_citation_meta(soup) -> dict:
+    """citation_* メタタグから書誌情報を組み立てる。取れなければ空dict"""
+    def vals(name):
+        return [t.get("content", "").strip()
+                for t in soup.find_all("meta", attrs={"name": name})
+                if t.get("content", "").strip()]
+
+    meta = {}
+    for tag, key in _CITATION_TAGS.items():
+        v = vals(tag)
+        if v and not meta.get(key):
+            meta[key] = v[0]
+
+    # 著者: citation_author が複数 or citation_authors がセミコロン区切り
+    raw_authors = vals("citation_author")
+    if not raw_authors:
+        for joined in vals("citation_authors"):
+            raw_authors += [a for a in joined.split(";") if a.strip()]
+    authors = []
+    for i, raw in enumerate(raw_authors):
+        parsed = _parse_citation_author(raw)
+        if parsed:
+            authors.append(_fmt_author(parsed[0], parsed[1], invert=(i == 0)))
+    if authors:
+        meta["authors"] = authors
+
+    for tag in ("citation_publication_date", "citation_date", "citation_year",
+                "citation_online_date"):
+        for v in vals(tag):
+            m = _YEAR_IN_DATE_RE.search(v)
+            if m:
+                meta["year"] = m.group(1)
+                break
+        if meta.get("year"):
+            break
+
+    first = (vals("citation_firstpage") or [""])[0]
+    last = (vals("citation_lastpage") or [""])[0]
+    if first:
+        meta["pages"] = f"{first}-{last}" if last and last != first else first
+
+    if meta.get("journal"):
+        meta["source_type"] = "journal"
+    elif vals("citation_dissertation_institution"):
+        meta["source_type"] = "thesis"
+    elif vals("citation_technical_report_institution"):
+        meta["source_type"] = "report"
+
+    # タイトルと著者の両方が取れて初めて「使えるメタデータ」とみなす
+    return meta if (meta.get("title") and meta.get("authors")) else {}
 
 
 # ── 一般URL ───────────────────────────────────────────────────────────
@@ -234,7 +388,8 @@ async def fetch_arxiv_pdf(arxiv_id: str):
 
 
 async def fetch_url_general(url: str):
-    """一般URLから (text, pdf_bytes or None)。PDF直リンクならバイト列も返す。
+    """一般URLから (text, pdf_bytes or None, citation_meta) を返す。
+    citation_meta は学術サイトの citation_* メタタグから取れた書誌情報（無ければ空dict）。
 
     SSRF対策: リダイレクトを自動追従(follow_redirects)させると、外部の攻撃者が
     用意したURLがサーバー内部/プライベートネットワークへリダイレクトすることで
@@ -262,10 +417,13 @@ async def fetch_url_general(url: str):
     ctype = res.headers.get("content-type", "")
     if "pdf" in ctype or url.lower().endswith(".pdf") or res.content[:4] == b"%PDF":
         text = await asyncio.to_thread(extract_pdf_text, res.content)
-        return text, res.content
+        return text, res.content, {}
 
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(res.text, "html.parser")
+
+    # 学術サイトが機械可読に公開している書誌情報（あればGeminiの推測より正確）
+    cite_meta = extract_citation_meta(soup)
 
     # ページの「主体」を示す手がかりは、本文除去より先に取っておく（headerタグ内にある場合があるため）
     signals = _extract_page_signals(soup)
@@ -274,7 +432,7 @@ async def fetch_url_general(url: str):
     text = re.sub(r"\n{3,}", "\n\n", soup.get_text("\n")).strip()
     if signals:
         text = signals + "\n\n【本文】\n" + text
-    return text[:MAX_TEXT], None
+    return text[:MAX_TEXT], None, cite_meta
 
 
 # ── ページの主体情報の抽出（組織著者の誤判定対策） ───────────────────────
@@ -396,9 +554,14 @@ def _strip_noise(soup) -> None:
 async def resolve_url(url: str):
     """URLを解決して (meta or None, text, pdf_bytes or None) を返す。
 
-    - arXiv: APIでメタデータ + PDF本体も自動取得（全文解析・サムネ用）
-    - DOI: CrossRef APIでメタデータ（Gemini不要パス）、本文はアブストラクトのみ
-    - それ以外: テキスト抽出のみ返し、メタデータ抽出はGeminiに任せる
+    メタデータは「推測しない経路」を優先する（この順で確度が高い）:
+    1. arXiv: APIでメタデータ + PDF本体も自動取得（全文解析・サムネ用）
+    2. URL内のDOI: CrossRef APIで正確な書誌情報
+    3. ScienceDirect等のPII: CrossRefでPII→DOIに変換してから同上
+       （このサイトはbotを403で弾くが、ページを開かずに済むので影響を受けない）
+    4. ページの citation_* メタタグ（PubMed等が公開している正しい書誌情報）
+       DOIが載っていればCrossRefで裏を取る
+    5. どれも無ければテキストだけ返し、メタデータ抽出はGeminiに任せる
     """
     arxiv_id = detect_arxiv_id(url)
     if arxiv_id:
@@ -406,9 +569,25 @@ async def resolve_url(url: str):
         pdf = await fetch_arxiv_pdf(arxiv_id)
         text = (await asyncio.to_thread(extract_pdf_text, pdf)) if pdf else abstract
         return meta, text, pdf
+
     doi = detect_doi(url)
+    if not doi:
+        pii = detect_pii(url)
+        if pii:
+            doi = await pii_to_doi(pii)
     if doi:
         meta, abstract = await fetch_crossref_meta(doi)
         return meta, abstract, None
-    text, pdf = await fetch_url_general(url)
+
+    text, pdf, cite_meta = await fetch_url_general(url)
+    if cite_meta:
+        # DOIが書いてあればCrossRefの方が正確（種別・ページ・出版社まで揃う）
+        if cite_meta.get("doi"):
+            try:
+                meta, abstract = await fetch_crossref_meta(cite_meta["doi"])
+                return meta, text or abstract, pdf
+            except Exception as e:
+                print(f"⚠ citation_doi からのCrossRef取得に失敗: {e}")
+        cite_meta.setdefault("url", url)
+        return cite_meta, text, pdf
     return None, text, pdf

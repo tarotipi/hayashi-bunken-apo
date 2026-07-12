@@ -465,6 +465,8 @@ URL: {url}
   "authors": ["著者名。個人が特定できなければ発行組織名を1件。空配列は禁止"],
   "author_kana": "日本語の資料なら第1著者の読み（ひらがな）。英語ならnull",
   "year": "発行年（4桁）",
+  "journal": "学術論文なら掲載誌名",
+  "doi": "学術論文ならDOI（10.xxxx/… の形。分からなければ null）",
   "publisher": "発行組織・サイト運営組織",
   "place": "出版地（分かれば）",
   "source_type": "webpage|news|database|report|journal|book のいずれか",

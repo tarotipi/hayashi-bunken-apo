@@ -603,6 +603,30 @@ async def analyze_stream(pid: str, x_api_key: Optional[str] = Header(None)):
     )
 
 
+async def _verify_with_crossref(meta: dict, url: str) -> dict:
+    """AIが検索で拾ったメタデータを、CrossRefの正式な書誌情報で上書きして確定させる。
+
+    ResearchGate等のbot拒否サイトでは、AIがURLのスラッグを読んで著者を
+    "Mirzaei_Alavijeh" のように壊してしまうことがあった。DOIかタイトルが分かれば
+    CrossRefで引き直せるので、推測ではなく正式なデータに差し替える。
+    """
+    doi = (meta.get("doi") or "").strip() or sources.detect_doi(url)
+    if not doi:
+        doi = await sources.crossref_by_title(meta.get("title") or "")
+    if not doi:
+        return meta
+    try:
+        authoritative, _ = await sources.fetch_crossref_meta(doi)
+    except Exception as e:
+        print(f"⚠ CrossRefでの裏取りに失敗 ({doi}): {e}")
+        return meta
+    merged = {**meta, **{k: v for k, v in authoritative.items() if v}}
+    merged["url"] = url  # 入力URLは常に保持
+    # CrossRefで確定したので「未確認」バッジは外す
+    merged.pop("_uncertain", None)
+    return merged
+
+
 async def _stream_blocked_url(key: str, pid: str, url: str):
     """bot対策で直接取得できないURL用のフォールバック（Google検索グラウンディング）。
 
@@ -622,6 +646,8 @@ async def _stream_blocked_url(key: str, pid: str, url: str):
 
     meta = gemini.apply_uncertain(result.get("meta") or {}, result)
     meta["url"] = url
+    # Geminiの推測はCrossRefで裏を取る（学術論文なら著者・誌名・巻号ページが確定する）
+    meta = await _verify_with_crossref(meta, url)
     meta = gemini.ensure_authors(meta)
     analysis = _stage1_analysis(result)
     tags = _stage1_tags(result)

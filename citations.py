@@ -107,13 +107,18 @@ def _split_name_en(author: str):
 
 
 def _initials(given: str) -> str:
-    """"Ashish Kumar" → "A. K." / 既にイニシャルなら そのまま"""
+    """"Ashish Kumar" → "A. K." / "Hans-Joachim" → "H.-J." / 既にイニシャルならそのまま"""
     out = []
     for w in given.split():
         w = w.strip()
         if not w or not w[0].isalpha():
             continue
-        out.append(w if w.endswith(".") and len(w) <= 2 else f"{w[0]}.")
+        if w.endswith(".") and len(w) <= 2:
+            out.append(w)          # 既に "A." 形式
+        elif "-" in w:
+            out.append("-".join(f"{p[0]}." for p in w.split("-") if p))
+        else:
+            out.append(f"{w[0]}.")
     return " ".join(out)
 
 
