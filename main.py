@@ -272,12 +272,14 @@ class ManualPaper(BaseModel):
     year: Optional[str] = None
     source_type: Optional[str] = None
     journal: Optional[str] = None
+    editor: Optional[str] = None
+    series: Optional[str] = None
+    place: Optional[str] = None
     publisher: Optional[str] = None
     volume: Optional[str] = None
     issue: Optional[str] = None
     pages: Optional[str] = None
     url: Optional[str] = None
-    doi: Optional[str] = None
 
 
 @app.post("/api/papers/manual")
@@ -289,7 +291,8 @@ def create_manual_paper(body: ManualPaper):
         return err(400, "タイトルは必須です")
 
     meta = {"title": title, "source_type": (body.source_type or "book")}
-    for k in ("author_kana", "year", "journal", "publisher", "volume", "issue", "pages", "url", "doi"):
+    for k in ("author_kana", "year", "journal", "editor", "series", "place",
+              "publisher", "volume", "issue", "pages", "url"):
         v = (getattr(body, k, None) or "").strip()
         if v:
             meta[k] = v
@@ -330,7 +333,8 @@ async def patch_paper(pid: str, request: Request):
     if "meta" in body and isinstance(body["meta"], dict):
         # メタデータの手動編集（不明項目の補完など）。部分マージ
         allowed = {"title", "authors", "author_kana", "year", "journal", "volume", "issue",
-                   "pages", "doi", "publisher", "url", "source_type", "keywords"}
+                   "pages", "editor", "series", "place", "publisher", "url",
+                   "source_type", "keywords"}
         edited = {k for k in body["meta"] if k in allowed}
         merged = {**paper["meta"], **{k: v for k, v in body["meta"].items() if k in allowed}}
         # 手動で編集した項目は「未確認（AI補完）」マークを解除する
@@ -504,10 +508,21 @@ async def _process_stream(key: str, han: str, pdf_bytes: Optional[bytes],
     try:
         # 1. テキスト取得（arXiv/DOIならメタデータも直接取れる。arXiv・PDF直リンクはPDF本体も）
         pre_meta = None
+        blocked = False
         if pdf_bytes:
             text = await asyncio.to_thread(sources.extract_pdf_text, pdf_bytes)
         else:
-            pre_meta, text, pdf_bytes = await sources.resolve_url(url)
+            try:
+                pre_meta, text, pdf_bytes = await sources.resolve_url(url)
+            except sources.BlockedError:
+                # bot対策で直接取れないサイト（ChatGPT/Geminiでは開けるのにアプリでは開けない、
+                # というケース）。Google検索グラウンディングでメタデータだけ取りにいく
+                blocked = True
+                text = ""
+        if blocked:
+            async for ev in _stream_blocked_url(key, pid, url):
+                yield ev
+            return
         if pdf_bytes:
             await asyncio.to_thread(_store_pdf, pid, pdf_bytes)
             yield _sse("pdf", {"id": pid, "has_pdf": True})
@@ -586,6 +601,36 @@ async def analyze_stream(pid: str, x_api_key: Optional[str] = Header(None)):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+async def _stream_blocked_url(key: str, pid: str, url: str):
+    """bot対策で直接取得できないURL用のフォールバック（Google検索グラウンディング）。
+
+    本文が取れないので8セクション解析はできないが、参考文献と要約は作れる。
+    ここまで来ても失敗したときだけ「PDFを直接アップロードしてください」と案内する。
+    """
+    try:
+        result = await gemini.meta_from_url(key, url)
+    except Exception as e:
+        print(f"⚠ 検索フォールバックも失敗 ({url}): {gemini.error_message(e)}")
+        db.update_paper(pid, status="error")
+        yield _sse("error", {"id": pid, "error":
+                             "このサイトは自動アクセスをブロックしていて、検索でも情報を"
+                             "特定できませんでした。PDFをダウンロードして直接アップロードするか、"
+                             "「✏️ 手動」から入力してください。"})
+        return
+
+    meta = gemini.apply_uncertain(result.get("meta") or {}, result)
+    meta["url"] = url
+    meta = gemini.ensure_authors(meta)
+    analysis = _stage1_analysis(result)
+    tags = _stage1_tags(result)
+    c = _citation_fields(meta, analysis)
+    db.update_paper(pid, meta=meta, analysis=analysis, tags=tags, status="done", **c)
+    yield _sse("meta", {"id": pid, "meta": meta, "tags": tags, **c})
+    if analysis:
+        yield _sse("summary", {"id": pid, "tags": tags, **analysis})
+    yield _sse("done", db.get_paper(pid))
 
 
 async def _analyze_stream(key: str, paper: dict):

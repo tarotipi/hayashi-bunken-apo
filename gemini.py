@@ -140,11 +140,14 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
     "volume": "5",
     "issue": "3",
     "pages": "10-20",
-    "doi": "10.xxx/yyy",
     "keywords": ["kw1", "kw2"],
-    "source_type": "journal|book|chapter|report|webpage",
+    "source_type": "journal|book|chapter|report|working_paper|thesis|webpage|database|news",
+    "journal": "掲載誌名。chapterのときは収録書名（『開発の政治経済学』など）",
+    "editor": "chapter（編書論文）のときの編者名。それ以外は null",
+    "series": "working_paper のシリーズ名（例: \\"IDCJ Working Paper Series No. 52\\"）／thesis のときは \\"unpublished PhD Thesis\\" 等。それ以外は null",
+    "place": "出版地（例: \\"Tokyo\\", \\"東京\\", \\"New York\\", \\"Washington, D.C.\\"）。本・報告書・WP・学位論文では必須",
     "publisher": "出版社・発行組織（サイト運営組織を含め、必ず推定して入れる）",
-    "url": "https://... (webpage/reportの場合)",
+    "url": "https://... （Web上でのみ入手できる資料の場合。書籍・通常のジャーナル論文には不要）",
     "summary_ja": "1〜2文の日本語要約（具体的に）"
   },
   "uncertain_fields": ["組織名を著者に採用したが確信が持てない場合は \"authors\" をここに入れる。無ければ空配列"],
@@ -158,8 +161,19 @@ _META_PROMPT = '''以下の文書テキストを読み、JSONのみを返して�
   "language": "ja|en"
 }
 
-不明な項目は null。
-source_type: 白書・年次報告書・調査レポート・データベースは report。雑誌論文は journal、本は book、本の一章は chapter、それ以外のWebページは webpage。
+不明な項目は null（DOIは使わないので出力しない）。
+source_type の使い分け:
+  journal       … 学術雑誌の論文
+  book          … 本（単著・共著）
+  chapter       … 本の一章（編書論文）。editor と journal（収録書名）も埋める
+  report        … 白書・年次報告書・調査報告書（組織が発行する報告書）
+  working_paper … Working Paper / Discussion Paper（series にシリーズ名と番号）
+  thesis        … 学位論文（博士・修士）
+  webpage       … 組織サイトの通常のWebページ
+  database      … オンラインデータベース・統計サイト（e-Stat, World Development Indicators 等）
+  news          … 報道記事（Webニュース）
+place（出版地）は本・報告書・Working Paper・学位論文で必須。奥付・表紙・発行元の所在地から判断する
+（例: 東京、Tokyo、New York、Manila、Washington, D.C.）。分からなければ null。
 title: 「ページの主体情報」に見出し（記事タイトル）とサイト名/運営組織が別々に
 示されている場合は見出しの方をtitleに使い、サイト名/運営組織は含めない。
 authors・publisher に組織名を入れる際は、いずれも文書冒頭の「ページの主体情報」
@@ -341,14 +355,25 @@ async def extract_authors_fallback(key: str, text: str, pdf_bytes=None) -> dict:
 
 
 def _normalize_source_type(st) -> str:
-    """モデルがenum外の値（例: "conference paper"）を返すことがあるため正規化"""
-    s = (st or "").lower()
-    for kind in ("journal", "book", "chapter", "conference", "report", "webpage"):
+    """モデルがenum外の値（例: "conference paper"）を返すことがあるため正規化。
+    書式は citations.py の _SOURCE_TYPES に対応させる"""
+    s = (st or "").lower().replace("-", " ").replace("_", " ")
+    if any(k in s for k in ("working paper", "discussion paper", "wp")) and "news" not in s:
+        return "working_paper"
+    if any(k in s for k in ("thesis", "dissertation")):
+        return "thesis"
+    if any(k in s for k in ("database", "dataset", "statistics", "data bank", "databank")):
+        return "database"
+    if any(k in s for k in ("news", "newspaper", "article in a newspaper")):
+        return "news"
+    for kind in ("journal", "book", "chapter", "report", "webpage"):
         if kind in s:
             return kind
-    if any(k in s for k in ("white paper", "database", "dataset", "working paper")):
+    if any(k in s for k in ("white paper", "annual report")):
         return "report"
-    if "web" in s or "site" in s:
+    if "conference" in s or "proceeding" in s:
+        return "chapter"   # 会議録の論文＝収録書の一章として扱う
+    if "web" in s or "site" in s or "page" in s:
         return "webpage"
     return "journal"
 
@@ -406,7 +431,7 @@ async def stream_sections(key: str, text: str, pdf_bytes=None):
 
 # ── メタデータのAI補完（Google検索グラウンディング） ──────────────────
 ENRICH_FIELDS = ("title", "authors", "author_kana", "year", "journal", "volume", "issue",
-                 "pages", "doi", "publisher", "url", "source_type")
+                 "pages", "editor", "series", "place", "publisher", "url", "source_type")
 
 _ENRICH_PROMPT = '''以下の文献のメタデータで null（不明）のフィールドを、Google検索で調べて補完してください。
 
@@ -419,13 +444,67 @@ _ENRICH_PROMPT = '''以下の文献のメタデータで null（不明）のフ�
 - authorsを補完する場合、個人著者が見つからなければ発行組織名を1件
 - author_kanaは日本語文献のみ。第1著者の読みをひらがなで（個人は姓だけ: "斎藤 優"→"さいとう"、
   組織は読み全体: "外務省"→"がいむしょう"、"JICA"→"じゃいか"）。英語文献では出力しない
-- source_typeは journal|book|chapter|report|webpage のいずれか
+- place（出版地）は本・報告書・Working Paper・学位論文で必須（例: Tokyo, New York, 東京）
+- source_typeは journal|book|chapter|report|working_paper|thesis|webpage|database|news のいずれか
 - 検索しても確信が持てなかった値は、値を入れた上で uncertain に必ずフィールド名を列挙する
 - どうしても分からないフィールドは出力に含めない（推測ででっち上げない）
 
 出力はJSONのみ（コードブロック不要）:
 {{"meta": {{補完できたフィールドのみ}}, "uncertain": ["確信の低いフィールド名"]}}
 '''
+
+
+_URL_META_PROMPT = '''次のURLのページをGoogle検索で調べ、参考文献に必要な情報をJSONで返してください。
+（このページはbot対策で直接取得できなかったため、検索結果から判断してください）
+
+URL: {url}
+
+出力（JSONのみ。コードブロック不要）:
+{{"meta": {{
+  "title": "ページ・記事のタイトル（サイト名は含めない）",
+  "authors": ["著者名。個人が特定できなければ発行組織名を1件。空配列は禁止"],
+  "author_kana": "日本語の資料なら第1著者の読み（ひらがな）。英語ならnull",
+  "year": "発行年（4桁）",
+  "publisher": "発行組織・サイト運営組織",
+  "place": "出版地（分かれば）",
+  "source_type": "webpage|news|database|report|journal|book のいずれか",
+  "url": "{url}"
+}},
+ "language": "ja|en",
+ "theme_oneword": "テーマを一言で（日本語）",
+ "simple_summary": "200字以内の日本語要約",
+ "key_points": ["要点1", "要点2", "要点3"],
+ "doc_kind": "paper|news|blog|corporate|other",
+ "emoji": "内容を表す絵文字1文字",
+ "uncertain": ["確信が持てなかったフィールド名"]}}
+
+分からない項目は null。ただし authors は必ず1件以上入れる（発行組織名で可）。
+'''
+
+
+async def meta_from_url(key: str, url: str) -> dict:
+    """bot対策で直接取得できないページのメタデータを、Google検索グラウンディングで取る。
+
+    ChatGPT/Geminiのチャットで「開けるのにアプリでは開けない」ケースの救済。
+    本文テキストは得られないので、参考文献＋要約までを目的とする（8セクション解析は不可）。
+    """
+    res = await _with_retry(lambda: _client(key).aio.models.generate_content(
+        model=MODEL_ANALYSIS,
+        contents=_URL_META_PROMPT.format(url=url),
+        config=types.GenerateContentConfig(
+            tools=[types.Tool(google_search=types.GoogleSearch())]),
+    ))
+    raw = _strip_fence(res.text or "")
+    start = raw.find("{")
+    if start < 0:
+        raise ValueError("検索からメタデータを読み取れませんでした")
+    obj, _ = json.JSONDecoder().raw_decode(raw[start:])
+    if not isinstance(obj, dict) or not isinstance(obj.get("meta"), dict):
+        raise ValueError("検索結果の形式が不正です")
+    obj["meta"]["source_type"] = _normalize_source_type(obj["meta"].get("source_type"))
+    obj["meta"]["url"] = url  # 入力URLを必ず採用
+    obj["uncertain_fields"] = obj.get("uncertain") or []
+    return obj
 
 
 async def enrich_meta(key: str, meta: dict) -> dict:

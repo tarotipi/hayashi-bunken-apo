@@ -478,9 +478,20 @@ const dd = v => v ? escapeHtml(String(v)) : UNKNOWN;
 const META_EDIT_FIELDS = [
   ['title', 'タイトル'], ['authors', '著者（カンマ区切り）'],
   ['author_kana', '第1著者の読み', 'ja'], ['year', '出版年'],
-  ['journal', '誌名'], ['publisher', '出版社・発行組織'],
+  ['journal', '誌名 / 収録書名'], ['editor', '編者（編書論文のみ）'],
+  ['series', 'シリーズ（Working Paper・学位論文）'],
+  ['place', '出版地'], ['publisher', '出版社・発行組織'],
   ['volume', '巻'], ['issue', '号'],
-  ['pages', 'ページ'], ['doi', 'DOI'], ['url', 'URL'],
+  ['pages', 'ページ'], ['url', 'URL'],
+];
+
+// 参考文献の書式（ガイド 2.2 / 3.2）
+const SOURCE_TYPES = [
+  ['journal', 'ジャーナル論文'], ['book', '本（単著・共著）'],
+  ['chapter', '編書論文（本の一章）'], ['report', '調査報告書'],
+  ['working_paper', 'Working Paper / Discussion Paper'], ['thesis', '学位論文'],
+  ['webpage', 'Webページ'], ['database', 'オンラインデータベース'],
+  ['news', 'Webニュース'],
 ];
 
 function metaBlock(p) {
@@ -496,9 +507,7 @@ function metaBlock(p) {
       }).join('') +
       `<label>種別</label>
        <select data-meta-key="source_type">
-         ${[['journal', 'journal（雑誌論文）'], ['book', 'book（本）'], ['chapter', 'chapter（本の一章）'],
-            ['conference', 'conference（会議録）'], ['report', 'report（報告書・白書）'],
-            ['webpage', 'webpage（Webページ）']].map(([t, lbl]) =>
+         ${SOURCE_TYPES.map(([t, lbl]) =>
            `<option value="${t}" ${m.source_type === t ? 'selected' : ''}>${lbl}</option>`).join('')}
        </select>
        <div class="meta-form-actions">
@@ -515,11 +524,15 @@ function metaBlock(p) {
     ['著者', (m.authors || []).join(', '), ['authors']],
     // 読みは日本語文献のみ。参考文献リストのあいうえお順に使うので未設定なら促す
     ...(isJa ? [['読み', m.author_kana, ['author_kana']]] : []),
-    ['出版年', m.year, ['year']], ['誌名', m.journal, ['journal']],
+    ['出版年', m.year, ['year']], ['誌名 / 収録書名', m.journal, ['journal']],
+    ...(m.editor ? [['編者', m.editor, ['editor']]] : []),
+    ...(m.series ? [['シリーズ', m.series, ['series']]] : []),
+    ['出版地', m.place, ['place']],
     ['出版社', m.publisher, ['publisher']],
     ['巻 / 号', [m.volume, m.issue].filter(Boolean).join(' / '), ['volume', 'issue']],
-    ['ページ', m.pages, ['pages']], ['DOI', m.doi, ['doi']],
-    ['種別', m.source_type, ['source_type']], ['言語', a.language, []],
+    ['ページ', m.pages, ['pages']],
+    ['種別', (SOURCE_TYPES.find(([t]) => t === m.source_type) || [])[1] || m.source_type, ['source_type']],
+    ['言語', a.language, []],
     ['URL', m.url ? `<a href="${safeHref(m.url)}" target="_blank" rel="noopener">${escapeHtml(m.url)}</a>` : null, ['url']],
   ];
   const rowHTML2 = ([k, v, keys]) => {
@@ -876,10 +889,12 @@ async function runEnrich(id) {
 /* ══ アクション ═════════════════════════════════════════════════════ */
 /* 引用のリッチコピー: HTML版（*〜*→イタリック）とプレーン版（アスタリスク除去）を
    同時にクリップボードへ。Word/Googleドキュメントに貼ると本物のイタリックになる */
+// 1行＝1文献。Wordに貼ったとき文献ごとに独立した段落になるよう <div> で包む
+// （<br> だと1つの段落の中の折り返し扱いになり、ぶら下げインデント等がかけられない）
 function citationToHtml(text) {
-  return escapeHtml(text)
-    .replace(/\*([^*]+)\*/g, '<i>$1</i>')
-    .replace(/\n/g, '<br>');
+  return text.split('\n')
+    .map(line => `<div>${escapeHtml(line).replace(/\*([^*]+)\*/g, '<i>$1</i>') || '<br>'}</div>`)
+    .join('');
 }
 function citationToPlain(text) {
   return text.replace(/\*([^*]+)\*/g, '$1');
@@ -1110,7 +1125,7 @@ function exportReferences(langFilter = 'all') {
     ? `／⚠️ ${missingReading}件は読み未設定のため並び順が不正確です`
     : '';
   copyCitation(text, null,
-    `参考文献リスト ${count}件をコピーしました（あいうえお順・ABC順${label}）${warn}`);
+    `参考文献リスト ${count}件をコピーしました（著者名順${label}）${warn}`);
 }
 
 /* ══ 設定モーダル ═══════════════════════════════════════════════════ */
@@ -1171,8 +1186,11 @@ async function submitManualPaper() {
     authors,
     author_kana: document.getElementById('manual-author-kana').value.trim(),
     year: document.getElementById('manual-year').value.trim(),
+    place: document.getElementById('manual-place').value.trim(),
     source_type: document.getElementById('manual-source-type').value,
     journal: document.getElementById('manual-journal').value.trim(),
+    editor: document.getElementById('manual-editor').value.trim(),
+    series: document.getElementById('manual-series').value.trim(),
     publisher: document.getElementById('manual-publisher').value.trim(),
     volume: document.getElementById('manual-volume').value.trim(),
     issue: document.getElementById('manual-issue').value.trim(),

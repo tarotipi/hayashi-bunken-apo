@@ -134,16 +134,22 @@
       <label>著者（カンマ区切り）</label><input id="manual-authors" placeholder="例: 山田 太郎, 田中 花子">
       <label>第1著者の読み</label><input id="manual-author-kana" placeholder="日本語文献のみ。ひらがな（例: やまだ / がいむしょう）">
       <label>出版年</label><input id="manual-year">
+      <label>出版地</label><input id="manual-place" placeholder="例: 東京 / New York（本・報告書は必須）">
       <label>種別</label>
       <select id="manual-source-type">
-        <option value="book">book（本・論文集）</option>
-        <option value="journal">journal（雑誌論文）</option>
-        <option value="report">report（報告書）</option>
-        <option value="chapter">chapter（本の一章）</option>
-        <option value="conference">conference（会議録）</option>
-        <option value="webpage">webpage（Webページ）</option>
+        <option value="book">本（単著・共著）</option>
+        <option value="journal">ジャーナル論文</option>
+        <option value="chapter">編書論文（本の一章）</option>
+        <option value="report">調査報告書</option>
+        <option value="working_paper">Working Paper / Discussion Paper</option>
+        <option value="thesis">学位論文</option>
+        <option value="webpage">Webページ</option>
+        <option value="database">オンラインデータベース</option>
+        <option value="news">Webニュース</option>
       </select>
-      <label>誌名</label><input id="manual-journal">
+      <label>誌名 / 収録書名</label><input id="manual-journal">
+      <label>編者（編書論文のみ）</label><input id="manual-editor">
+      <label>シリーズ（WP・学位論文）</label><input id="manual-series" placeholder="例: IDCJ Working Paper Series No. 52">
       <label>出版社・発行組織</label><input id="manual-publisher">
       <label>巻</label><input id="manual-volume">
       <label>号</label><input id="manual-issue">

@@ -1,6 +1,9 @@
-"""citations.py の回帰テスト（2026年版レギュレーション準拠）。
+"""citations.py の回帰テスト
 
-期待値は「巻末参考文献について」（2026-04-13）の例文そのもの＋ユーザー指定の形式。
+【唯一の正】「文献リスト・引用スタイルガイド(暫定版)」2026年5月14日・林光洋
+（`参考文献書き方.pdf`）。ガイドに載っている例文を1つ残らずそのまま期待値にしてある。
+ここが全部通る＝ガイドの例を100%再現できている、ということ。
+
 実行: .venv/bin/python scripts/test_citations.py
 """
 
@@ -12,8 +15,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from citations import (detect_lang, fmt_intext, fmt_intext_narrative,  # noqa: E402
                        fmt_reference, fmt_reference_url)
 
-D = datetime.date(2025, 12, 5)
 FAILS = []
+# ガイドの取得日の例に合わせる
+D_EN = datetime.date(2026, 5, 14)   # Retrieved on 14 May 2026
+D_JA = datetime.date(2026, 5, 14)   # 2026年5月14日取得
 
 
 def check(label, actual, expected):
@@ -24,183 +29,319 @@ def check(label, actual, expected):
         print(f"  ✗ {label}\n      期待: {expected!r}\n      実際: {actual!r}")
 
 
-# ── 本文中引用（ja=全角・年あり / en=半角・年なし） ──
-print("== 本文中引用（カッコ） ==")
-check("ja 1名", fmt_intext({"authors": ["斎藤 優"], "year": "1995"}, "ja"), "（斎藤、1995年）")
-check("ja 2名", fmt_intext({"authors": ["大川 一司", "小浜 裕久"], "year": "1993"}, "ja"),
-      "（大川・小浜、1993年）")
-check("ja 3名以上", fmt_intext({"authors": ["山田 太郎", "田中 花子", "鈴木 一"], "year": "2023"}, "ja"),
-      "（山田他、2023年）")
-check("ja 組織", fmt_intext({"authors": ["外務省"], "year": "2011"}, "ja"), "（外務省、2011年）")
-check("en 1名（半角・年なし）", fmt_intext({"authors": ["Ho, P. M."], "year": "2021"}, "en"),
-      "(Ho, 2021)")
-check("en 2名（バグ修正の確認）",
-      fmt_intext({"authors": ["Abad, G. R.", "P. G. Galleto"], "year": "2020"}, "en"),
-      "(Abad and Galleto, 2020)")
-check("en 3名以上", fmt_intext({"authors": ["Ho, P.", "C. Bryson", "J. Rumsfeld"], "year": "2021"}, "en"),
-      "(Ho et al., 2021)")
-check("en 組織", fmt_intext({"authors": ["World Bank"], "year": "1994"}, "en"), "(World Bank, 1994)")
+def ref(m, lang, d=None):
+    return fmt_reference(m, lang, accessed=d or (D_JA if lang == "ja" else D_EN))
 
-print("== 地の文引用（サブ形式） ==")
-check("ja", fmt_intext_narrative({"authors": ["斎藤 優"], "year": "1995"}, "ja"), "斎藤（1995年）")
-check("en", fmt_intext_narrative({"authors": ["Aniasco, J."], "year": "2024"}, "en"), "Aniasco(2024)")
-check("en 2名", fmt_intext_narrative({"authors": ["Abad, G.", "P. Galleto"], "year": "2020"}, "en"),
-      "Abad and Galleto(2020)")
 
-# ── 巻末・日本語（レギュ例文そのもの） ──
-print("== 巻末・日本語 ==")
-check("赤松2015（パターン①: 巻号読点区切り・半角ピリオド終わり）",
-      fmt_reference({"authors": ["赤松 利恵"], "year": "2015",
-                     "title": "「栄養」教育から「食行動」教育へ―体重管理における誘惑場面対策に関する基礎と実践的研究―",
-                     "journal": "行動医学研究", "volume": "21", "issue": "2",
-                     "pages": "63-68", "source_type": "journal"}, "ja", D),
-      "赤松利恵、2015年、「「栄養」教育から「食行動」教育へ―体重管理における誘惑場面対策に関する基礎と実践的研究―」、"
-      "『行動医学研究』、第21巻、2号、pp.63-68.")
-check("湯面2020（複数著者は全員フルネーム・「・」区切り）",
-      fmt_reference({"authors": ["湯面 百希奈", "是兼 有葵", "高木 絢加"], "year": "2020",
-                     "title": "栄養の授業実践", "journal": "栄養学雑誌",
-                     "volume": "78", "issue": "4", "pages": "152-162",
-                     "source_type": "journal"}, "ja", D),
-      "湯面百希奈・是兼有葵・高木絢加、2020年、「栄養の授業実践」、『栄養学雑誌』、第78巻、4号、pp.152-162.")
-check("農水省2022（パターン②: URL前で改行・（URL：取得日））",
-      fmt_reference({"authors": ["農林水産省"], "year": "2022",
-                     "title": "令和4年度食料・農業・農村白書", "source_type": "report",
-                     "url": "https://www.maff.go.jp/j/wpaper/w_maff/r4/zenbun.html"}, "ja", D),
-      "農林水産省、2022年、「令和4年度食料・農業・農村白書」\n"
-      "（https://www.maff.go.jp/j/wpaper/w_maff/r4/zenbun.html：2025年12月5日取得）")
-check("佐藤2007（書籍は『』・先輩実例準拠）",
-      fmt_reference({"authors": ["佐藤 寛"], "year": "2007", "title": "テキスト社会開発",
-                     "source_type": "book"}, "ja", D),
-      "佐藤寛、2007年、『テキスト社会開発』.")
+# ══════════════════════════════════════════════════════════════════
+# 2.1 英語論文・本文中の引用（ガイドの例そのもの）
+# ══════════════════════════════════════════════════════════════════
+print("== 2.1 英語 本文中の引用（カンマ無し） ==")
+smith = {"authors": ["Smith, John"], "year": "2020"}
+check("(Smith 2020)", fmt_intext(smith, "en"), "(Smith 2020)")
+check("(Smith 2020: 15)", fmt_intext(smith, "en", pages="15"), "(Smith 2020: 15)")
+check("(Smith 2020: 15-18)", fmt_intext(smith, "en", pages="15-18"), "(Smith 2020: 15-18)")
+check("著者2人 (Smith and Jones 2020)",
+      fmt_intext({"authors": ["Smith, John", "Alice Jones"], "year": "2020"}, "en"),
+      "(Smith and Jones 2020)")
+check("著者3人以上 (Smith et al. 2020)",
+      fmt_intext({"authors": ["Smith, J.", "A. Jones", "B. Brown"], "year": "2020"}, "en"),
+      "(Smith et al. 2020)")
+check("文中: Smith (2020)", fmt_intext_narrative(smith, "en"), "Smith (2020)")
+check("文中: World Bank (2025)",
+      fmt_intext_narrative({"authors": ["World Bank"], "year": "2025"}, "en"),
+      "World Bank (2025)")
+check("文中: Akita (2023)",
+      fmt_intext_narrative({"authors": ["Akita, T."], "year": "2023"}, "en"),
+      "Akita (2023)")
 
-# ── 巻末・英語（レギュ例文そのもの） ──
-print("== 巻末・英語 ==")
-check("Claessens2006（Volume/Issue表記・ジャーナルはイタリック）",
-      fmt_reference({"authors": ["Claessens, S."], "year": "2006",
-                     "title": "Access to Financial Services: A Review of the Issues and Public Policy Objectives",
-                     "journal": "The World Bank Research Observer",
-                     "volume": "21", "issue": "2", "pages": "207-240",
-                     "source_type": "journal"}, "en", D),
-      'Claessens, S., 2006, "Access to Financial Services: A Review of the Issues and Public Policy Objectives," '
-      '*The World Bank Research Observer*, Volume 21, Issue 2, pp.207-240.')
-check("ADB2008（パターン②: 改行・Retrieved on 5 December 2025）",
-      fmt_reference({"authors": ["ADB"], "year": "2008",
-                     "title": "Best Practices in Irrigation and Drainage",
-                     "source_type": "report", "url": "https://www.adb.org/x"}, "en", D),
-      'ADB, 2008, "Best Practices in Irrigation and Drainage"\n'
-      "(https://www.adb.org/x: Retrieved on 5 December 2025)")
+# ══════════════════════════════════════════════════════════════════
+# 2.2 English References（ガイドの例そのもの）
+# ══════════════════════════════════════════════════════════════════
+print("== 2.2(1) 単著の本 ==")
+check("Hayami 1997",
+      ref({"authors": ["Hayami, Yujiro"], "year": "1997",
+           "title": "Development Economics: From the Poverty to the Wealth of Nations",
+           "place": "New York", "publisher": "Oxford University Press",
+           "source_type": "book"}, "en"),
+      "Hayami, Y., 1997, *Development Economics: From the Poverty to the Wealth of Nations*, "
+      "New York: Oxford University Press.")
+check("Sachs 2015",
+      ref({"authors": ["Sachs, Jeffrey"], "year": "2015",
+           "title": "The Age of Sustainable Development",
+           "place": "New York", "publisher": "Columbia University Press",
+           "source_type": "book"}, "en"),
+      "Sachs, J., 2015, *The Age of Sustainable Development*, New York: Columbia University Press.")
 
-jm = {"year": "2021", "title": "Medication adherence", "journal": "Circulation",
-      "volume": "119", "issue": "23", "pages": "3028-3035", "source_type": "journal"}
-check("著者A（1人）",
-      fmt_reference({**jm, "authors": ["Ho, P. M."]}, "en", D),
-      'Ho, P. M., 2021, "Medication adherence," *Circulation*, Volume 119, Issue 23, pp.3028-3035.')
-check("著者B（2人・andの前カンマなし・2人目は末尾ピリオド）",
-      fmt_reference({**jm, "authors": ["Ho, P. M.", "C. L. Bryson"]}, "en", D),
-      'Ho, P. M. and C. L. Bryson., 2021, "Medication adherence," *Circulation*, Volume 119, Issue 23, pp.3028-3035.')
-check("著者C（3人・2人目以降は末尾ピリオド）",
-      fmt_reference({**jm, "authors": ["Ho, P. M.", "C. L. Bryson", "J. S. Rumsfeld"]}, "en", D),
-      'Ho, P. M., C. L. Bryson. and J. S. Rumsfeld., 2021, "Medication adherence," *Circulation*, '
-      'Volume 119, Issue 23, pp.3028-3035.')
-check("著者D（4人以上・et al.イタリック・et al.直前はピリオドなし）",
-      fmt_reference({**jm, "authors": ["Ho, P. M.", "C. L. Bryson", "J. S. Rumsfeld", "X. Y"]}, "en", D),
-      'Ho, P. M., C. L. Bryson. and J. S. Rumsfeld *et al.*, 2021, "Medication adherence," *Circulation*, '
-      'Volume 119, Issue 23, pp.3028-3035.')
-check("著者2人目が組織名ならピリオドを付けない",
-      fmt_reference({"authors": ["World Health Organization", "World Bank"], "year": "2017",
-                     "title": "Tracking Universal Health Coverage: 2017 Global Monitoring Report",
-                     "place": "Geneva", "publisher": "WHO", "source_type": "book"}, "en", D),
-      "World Health Organization and World Bank, 2017, "
-      "*Tracking Universal Health Coverage: 2017 Global Monitoring Report*, Geneva: WHO.")
-check("本（イタリック+出版地:出版社）",
-      fmt_reference({"authors": ["Maruyama, H."], "year": "2013", "title": "Nonformal Kyoiku",
-                     "place": "Tokyo", "publisher": "Shinhyoron", "source_type": "book"}, "en", D),
-      "Maruyama, H., 2013, *Nonformal Kyoiku*, Tokyo: Shinhyoron.")
+print("== 2.2(2) 共著の本 ==")
+check("Banerjee and Duflo 2011",
+      ref({"authors": ["Banerjee, Abhijit", "Esther Duflo"], "year": "2011",
+           "title": "Poor Economics", "place": "New York", "publisher": "Public Affairs",
+           "source_type": "book"}, "en"),
+      "Banerjee, A. and E. Duflo, 2011, *Poor Economics*, New York: Public Affairs.")
 
-# ── URL版切替（ユーザー指定の2形式） ──
-print("== URL版の2形式 ==")
-abad = {"authors": ["Abad, G. R.", "P. G. Galleto"], "year": "2020",
-        "title": "Alternative learning system program's implementation landscape of a division in the Philippines",
-        "journal": "Cypriot Journal of Educational Sciences", "volume": "15", "issue": "5",
-        "pages": "1078-1088", "source_type": "journal",
-        "url": "https://www.researchgate.net/publication/346575833"}
-check("標準形式（一覧のコピーボタンはこちら）",
-      fmt_reference(abad, "en", datetime.date(2026, 4, 24)),
-      'Abad, G. R. and P. G. Galleto., 2020, "Alternative learning system program\'s implementation landscape '
-      'of a division in the Philippines," *Cypriot Journal of Educational Sciences*, Volume 15, Issue 5, pp.1078-1088.')
-check("URL版（切替用パターン②）",
-      fmt_reference_url(abad, "en", datetime.date(2026, 4, 24)),
-      'Abad, G. R. and P. G. Galleto., 2020, "Alternative learning system program\'s implementation landscape '
-      'of a division in the Philippines"\n'
-      "(https://www.researchgate.net/publication/346575833: Retrieved on 24 April 2026)")
-check("WebページはURL版なし（標準が既にパターン②）",
-      fmt_reference_url({"authors": ["WHO"], "year": "2025", "title": "Urban Health",
-                         "source_type": "webpage", "url": "https://who.int/x"}, "en", D),
+print("== 2.2(3) 編書論文 ==")
+check("Hayami 1998",
+      ref({"authors": ["Hayami, Yujiro"], "year": "1998",
+           "title": "Toward an Alternative Path of Economic Development",
+           "editor": "Hayami, Yujiro",
+           "journal": "Toward the Rural-based Development of Commerce and Industry",
+           "place": "Washington, D.C.", "publisher": "World Bank",
+           "pages": "1-15", "source_type": "chapter"}, "en"),
+      'Hayami, Y., 1998, "Toward an Alternative Path of Economic Development," '
+      "in Hayami, Y. (ed.), *Toward the Rural-based Development of Commerce and Industry*, "
+      "Washington, D.C.: World Bank, pp. 1-15.")
+
+print("== 2.2(4) ジャーナル論文 ==")
+check("Bergh and Bjørnskov 2021",
+      ref({"authors": ["Bergh, Andreas", "Christian Bjørnskov"], "year": "2021",
+           "title": "Trust and Growth",
+           "journal": "Journal of Economic Behavior and Organization",
+           "volume": "190", "issue": "3", "pages": "24-41",
+           "source_type": "journal"}, "en"),
+      'Bergh, A. and C. Bjørnskov, 2021, "Trust and Growth," '
+      "*Journal of Economic Behavior and Organization*, Vol. 190, No. 3, pp. 24-41.")
+check("Dollar and Kraay 2002",
+      ref({"authors": ["Dollar, David", "Aart Kraay"], "year": "2002",
+           "title": "Growth Is Good for the Poor", "journal": "Journal of Economic Growth",
+           "volume": "7", "issue": "3", "pages": "195-225",
+           "source_type": "journal"}, "en"),
+      'Dollar, D. and A. Kraay, 2002, "Growth Is Good for the Poor," '
+      "*Journal of Economic Growth*, Vol. 7, No. 3, pp. 195-225.")
+
+print("== 2.2(5) 調査報告書 ==")
+check("ADB 2024",
+      ref({"authors": ["ADB"], "year": "2024",
+           "title": "Key Indicators for Asia and the Pacific 2024",
+           "place": "Manila", "publisher": "Asian Development Bank",
+           "source_type": "report"}, "en"),
+      "ADB, 2024, *Key Indicators for Asia and the Pacific 2024*, Manila: Asian Development Bank.")
+check("UNDP 2024",
+      ref({"authors": ["UNDP"], "year": "2024", "title": "Human Development Report 2024",
+           "place": "New York", "publisher": "United Nations Development Programme",
+           "source_type": "report"}, "en"),
+      "UNDP, 2024, *Human Development Report 2024*, "
+      "New York: United Nations Development Programme.")
+
+print("== 2.2(6) Working Paper / Discussion Paper ==")
+check("Hayashi 1996",
+      ref({"authors": ["Hayashi, Mitsuhiro"], "year": "1996",
+           "title": "Structural Changes in the Indonesian Industry and Trade",
+           "series": "IDCJ Working Paper Series No. 52",
+           "place": "Tokyo", "publisher": "International Development Center of Japan",
+           "source_type": "working_paper"}, "en"),
+      "Hayashi, M., 1996, *Structural Changes in the Indonesian Industry and Trade*, "
+      "IDCJ Working Paper Series No. 52, Tokyo: International Development Center of Japan.")
+
+print("== 2.2(7) 学位論文 ==")
+check("Aswicahyono 1998",
+      ref({"authors": ["Aswicahyono, Haryo"], "year": "1998",
+           "title": "Total Factor Productivity in Indonesian Manufacturing, 1975-1993",
+           "series": "unpublished PhD Thesis",
+           "place": "Canberra", "publisher": "The Australian National University",
+           "source_type": "thesis"}, "en"),
+      "Aswicahyono, H., 1998, "
+      "*Total Factor Productivity in Indonesian Manufacturing, 1975-1993*, "
+      "unpublished PhD Thesis, Canberra: The Australian National University.")
+
+print("== 2.2(8) 電子化資料 ==")
+check("Webページ JICA 2025",
+      ref({"authors": ["JICA"], "year": "2025",
+           "title": "Japan Overseas Cooperation Volunteers",
+           "url": "https://www.jica.go.jp/", "source_type": "webpage"}, "en"),
+      'JICA, 2025, "Japan Overseas Cooperation Volunteers," '
+      "(https://www.jica.go.jp/: Retrieved on 14 May 2026).")
+check("オンラインDB World Bank 2025",
+      ref({"authors": ["World Bank"], "year": "2025", "title": "World Development Indicators",
+           "url": "https://databank.worldbank.org/", "source_type": "database"}, "en"),
+      "World Bank, 2025, *World Development Indicators*, "
+      "(https://databank.worldbank.org/: Retrieved on 14 May 2026).")
+check("Webニュース BBC 2025",
+      ref({"authors": ["BBC News"], "year": "2025",
+           "title": "World Bank Revises Global Growth Forecast",
+           "url": "https://www.bbc.com/", "source_type": "news"}, "en"),
+      'BBC News, 2025, "World Bank Revises Global Growth Forecast," '
+      "(https://www.bbc.com/: Retrieved on 14 May 2026).")
+
+# ══════════════════════════════════════════════════════════════════
+# 3.1 日本語論文・本文中の引用（ガイドの例そのもの）
+# ══════════════════════════════════════════════════════════════════
+print("== 3.1 日本語 本文中の引用（全角カッコ・カンマ無し） ==")
+yamada = {"authors": ["山田 太郎"], "year": "2020"}
+check("（山田 2020）", fmt_intext(yamada, "ja"), "（山田 2020）")
+check("（山田 2020: 15）", fmt_intext(yamada, "ja", pages="15"), "（山田 2020: 15）")
+check("（山田 2020: 15-18）", fmt_intext(yamada, "ja", pages="15-18"), "（山田 2020: 15-18）")
+check("著者2人（山田・佐藤 2020）",
+      fmt_intext({"authors": ["山田 太郎", "佐藤 花子"], "year": "2020"}, "ja"),
+      "（山田・佐藤 2020）")
+check("著者3人以上（山田他 2020）",
+      fmt_intext({"authors": ["山田 太郎", "佐藤 花子", "鈴木 一郎"], "year": "2020"}, "ja"),
+      "（山田他 2020）")
+check("文中: 速水（1995）",
+      fmt_intext_narrative({"authors": ["速水 佑次郎"], "year": "1995"}, "ja"), "速水（1995）")
+check("文中: 秋田（2023）",
+      fmt_intext_narrative({"authors": ["秋田 隆裕"], "year": "2023"}, "ja"), "秋田（2023）")
+
+# ══════════════════════════════════════════════════════════════════
+# 3.2 日本語文献（ガイドの例そのもの。半角カンマ区切り・「年」を付けない）
+# ══════════════════════════════════════════════════════════════════
+print("== 3.2(1) 単著の本 ==")
+check("速水 1995",
+      ref({"authors": ["速水 佑次郎"], "year": "1995", "title": "開発経済学",
+           "place": "東京", "publisher": "創文社", "source_type": "book"}, "ja"),
+      "速水佑次郎, 1995, 『開発経済学』, 東京: 創文社.")
+check("大野 2013",
+      ref({"authors": ["大野 健一"], "year": "2013", "title": "途上国のグローバリゼーション",
+           "place": "東京", "publisher": "有斐閣", "source_type": "book"}, "ja"),
+      "大野健一, 2013, 『途上国のグローバリゼーション』, 東京: 有斐閣.")
+
+print("== 3.2(2) 共著の本 ==")
+check("大野・桜井 1997",
+      ref({"authors": ["大野 健一", "桜井 宏二郎"], "year": "1997",
+           "title": "東アジアの経済発展", "place": "東京", "publisher": "日本評論社",
+           "source_type": "book"}, "ja"),
+      "大野健一・桜井宏二郎, 1997, 『東アジアの経済発展』, 東京: 日本評論社.")
+
+print("== 3.2(4) 編書論文 ==")
+check("黒崎 2004",
+      ref({"authors": ["黒崎 卓"], "year": "2004", "title": "貧困と所得分配",
+           "editor": "絵所 秀紀", "journal": "開発の政治経済学",
+           "place": "東京", "publisher": "日本評論社", "pages": "85-110",
+           "source_type": "chapter"}, "ja"),
+      "黒崎卓, 2004, 「貧困と所得分配」, 絵所秀紀編『開発の政治経済学』, "
+      "東京: 日本評論社, pp. 85-110.")
+
+print("== 3.2(5) ジャーナル論文 ==")
+check("秋田 2023",
+      ref({"authors": ["秋田 隆裕"], "year": "2023", "title": "教育ジニ係数の測定と分解",
+           "journal": "アジア経済", "volume": "64", "issue": "2", "pages": "1-25",
+           "source_type": "journal"}, "ja"),
+      "秋田隆裕, 2023, 「教育ジニ係数の測定と分解」, 『アジア経済』, 第64巻第2号, pp. 1-25.")
+check("山形 2021",
+      ref({"authors": ["山形 辰史"], "year": "2021", "title": "東南アジアの産業発展",
+           "journal": "開発経済学研究", "volume": "15", "issue": "1", "pages": "35-52",
+           "source_type": "journal"}, "ja"),
+      "山形辰史, 2021, 「東南アジアの産業発展」, 『開発経済学研究』, 第15巻第1号, pp. 35-52.")
+
+print("== 3.2(6) 調査報告書 ==")
+check("国際協力機構(JICA) 2024",
+      ref({"authors": ["国際協力機構(JICA)"], "year": "2024", "title": "開発協力白書",
+           "place": "東京", "publisher": "国際協力機構", "source_type": "report"}, "ja"),
+      "国際協力機構(JICA), 2024, 『開発協力白書』, 東京: 国際協力機構.")
+
+print("== 3.2(7) Working Paper ==")
+check("林 1996",
+      ref({"authors": ["林 光洋"], "year": "1996", "title": "インドネシア工業構造と貿易の変化",
+           "series": "IDCJ Working Paper Series No. 52",
+           "place": "東京", "publisher": "国際開発センター",
+           "source_type": "working_paper"}, "ja"),
+      "林光洋, 1996, 『インドネシア工業構造と貿易の変化』, IDCJ Working Paper Series No. 52, "
+      "東京: 国際開発センター.")
+
+print("== 3.2(8) 電子化資料 ==")
+check("Webページ 外務省 2025",
+      ref({"authors": ["外務省"], "year": "2025", "title": "政府開発援助(ODA)",
+           "url": "https://www.mofa.go.jp/", "source_type": "webpage"}, "ja"),
+      "外務省, 2025, 「政府開発援助(ODA)」, (https://www.mofa.go.jp/: 2026年5月14日取得).")
+check("オンラインDB 総務省統計局 2025",
+      ref({"authors": ["総務省統計局"], "year": "2025", "title": "e-Stat",
+           "url": "https://www.e-stat.go.jp/", "source_type": "database"}, "ja"),
+      "総務省統計局, 2025, 「e-Stat」, (https://www.e-stat.go.jp/: 2026年5月14日取得).")
+check("Webニュース NHK 2025",
+      ref({"authors": ["NHK"], "year": "2025", "title": "世界銀行 世界経済見通しを下方修正",
+           "url": "https://www.nhk.or.jp/", "source_type": "news"}, "ja"),
+      "NHK, 2025, 「世界銀行 世界経済見通しを下方修正」, (https://www.nhk.or.jp/: 2026年5月14日取得).")
+
+# ══════════════════════════════════════════════════════════════════
+# ユーザー確認済みルール・回帰テスト
+# ══════════════════════════════════════════════════════════════════
+print("== 著者4人以上は3人＋et al.（ユーザー確認済み） ==")
+jm = {"year": "2002", "title": "Growth Is Good for the Poor",
+      "journal": "Journal of Economic Growth", "volume": "7", "issue": "3",
+      "pages": "195-225", "source_type": "journal"}
+check("3人は全員",
+      ref({**jm, "authors": ["Dollar, David", "Aart Kraay", "John Smith"]}, "en"),
+      'Dollar, D., A. Kraay and J. Smith, 2002, "Growth Is Good for the Poor," '
+      "*Journal of Economic Growth*, Vol. 7, No. 3, pp. 195-225.")
+check("4人は3人＋et al.",
+      ref({**jm, "authors": ["Dollar, David", "Aart Kraay", "John Smith", "Ann Brown"]}, "en"),
+      'Dollar, D., A. Kraay and J. Smith et al., 2002, "Growth Is Good for the Poor," '
+      "*Journal of Economic Growth*, Vol. 7, No. 3, pp. 195-225.")
+check("日本語4人以上は3人＋他",
+      ref({"authors": ["湯面 百希奈", "是兼 有葵", "高木 絢加", "新屋 奈美"], "year": "2020",
+           "title": "栄養の授業実践", "journal": "栄養学雑誌", "volume": "78", "issue": "4",
+           "pages": "152-162", "source_type": "journal"}, "ja"),
+      "湯面百希奈・是兼有葵・高木絢加他, 2020, 「栄養の授業実践」, 『栄養学雑誌』, "
+      "第78巻第4号, pp. 152-162.")
+
+print("== 巻・号は片方しか無ければその情報だけ（ガイド1.2(3)） ==")
+check("en 巻のみ",
+      ref({"authors": ["Ho, P. M."], "year": "2021", "title": "X", "journal": "Circulation",
+           "volume": "119", "source_type": "journal"}, "en"),
+      'Ho, P. M., 2021, "X," *Circulation*, Vol. 119.')
+check("en 号のみ",
+      ref({"authors": ["Ho, P. M."], "year": "2021", "title": "X", "journal": "Circulation",
+           "issue": "23", "source_type": "journal"}, "en"),
+      'Ho, P. M., 2021, "X," *Circulation*, No. 23.')
+check("ja 巻のみ",
+      ref({"authors": ["堀 芳枝"], "year": "2021", "title": "X", "journal": "ジェンダー研究",
+           "volume": "11", "source_type": "journal"}, "ja"),
+      "堀芳枝, 2021, 「X」, 『ジェンダー研究』, 第11巻.")
+
+print("== 書籍・ジャーナル論文にURLを付けない（ガイド1.2(4)） ==")
+check("ジャーナル論文はURLを出さない",
+      ref({"authors": ["Ho, P. M."], "year": "2021", "title": "X", "journal": "Circulation",
+           "volume": "119", "source_type": "journal",
+           "url": "https://example.org/x"}, "en"),
+      'Ho, P. M., 2021, "X," *Circulation*, Vol. 119.')
+check("本はURLを出さない",
+      ref({"authors": ["Sachs, J."], "year": "2015", "title": "T", "place": "New York",
+           "publisher": "P", "source_type": "book", "url": "https://example.org/x"}, "en"),
+      "Sachs, J., 2015, *T*, New York: P.")
+check("必要ならURL版に切り替えられる",
+      fmt_reference_url({"authors": ["Ho, P. M."], "year": "2021", "title": "X",
+                         "journal": "Circulation", "volume": "119",
+                         "source_type": "journal", "url": "https://example.org/x"}, "en", D_EN),
+      'Ho, P. M., 2021, "X," *Circulation*, Vol. 119, '
+      "(https://example.org/x: Retrieved on 14 May 2026).")
+check("Webページは標準形式が既にURL付き → URL版なし",
+      fmt_reference_url({"authors": ["JICA"], "year": "2025", "title": "X",
+                         "source_type": "webpage", "url": "https://x"}, "en", D_EN),
       None)
-check("URLなしはURL版なし",
-      fmt_reference_url({**jm, "authors": ["Ho, P. M."]}, "en", D), None)
 
-# ── 回帰: URL有無で書式が反転しないこと（同一report文献） ──
-print("== 回帰: report ±URL の書式一致 ==")
-gasp = {"authors": ["Gasperini, Lavinia"], "year": "2003",
-        "title": "Education for rural people: a crucial factor for sustainable development",
-        "publisher": "Food and Agriculture Organization of the United Nations (FAO)",
-        "source_type": "report"}
-check("report URL無し（本型にせず引用符＋出版社）",
-      fmt_reference(gasp, "en", D),
-      'Gasperini, L., 2003, "Education for rural people: a crucial factor for sustainable development," '
-      "Food and Agriculture Organization of the United Nations (FAO).")
-check("report URL有り（パターン②・本文書式は上と一致）",
-      fmt_reference({**gasp, "url": "https://www.fao.org/4/j0243m/j0243m02.pdf"}, "en", D),
-      'Gasperini, L., 2003, "Education for rural people: a crucial factor for sustainable development"\n'
-      "(https://www.fao.org/4/j0243m/j0243m02.pdf: Retrieved on 5 December 2025)")
-check("report URL無し ja（『』にせず「」＋出版社）",
-      fmt_reference({"authors": ["田中 太郎"], "year": "2022", "title": "地域開発報告",
-                     "publisher": "開発研究所", "source_type": "report"}, "ja", D),
-      "田中太郎、2022年、「地域開発報告」、開発研究所.")
-check("webpage URL無しは (None:...) を出さない",
-      fmt_reference({"year": "2023", "title": "Methods Fact Sheet",
-                     "source_type": "webpage"}, "en", D),
-      '2023, "Methods Fact Sheet".')
+print("== 個人著者が無ければ発行組織名（Unknown禁止） ==")
+check("publisherを著者に",
+      ref({"year": "2023", "title": "Fact Sheet", "publisher": "RANAS",
+           "place": "Zurich", "source_type": "report"}, "en"),
+      "RANAS, 2023, *Fact Sheet*, Zurich: RANAS.")
+check("出版地が無ければ出版社だけ",
+      ref({"authors": ["RANAS"], "year": "2023", "title": "Fact Sheet",
+           "publisher": "RANAS", "source_type": "report"}, "en"),
+      "RANAS, 2023, *Fact Sheet*, RANAS.")
 
-# ── 回帰: 組織/個人の判定（フルネーム誤判定の防止） ──
-print("== 回帰: 組織/個人判定 ==")
-check("個人3語（カンマ無し）はイニシャル化",
-      fmt_reference({"authors": ["Marie Mea Aniasco"], "year": "2024", "title": "ALS Study",
-                     "publisher": "DepEd", "source_type": "report"}, "en", D),
-      'Aniasco, M. M., 2024, "ALS Study," DepEd.')
-check("2著者フルネーム入力でも et al. は付かない",
-      fmt_reference({"authors": ["Max Friedrich", "Yuhei Honda"], "year": "2024",
-                     "title": "Waste", "journal": "J. Waste", "source_type": "journal"}, "en", D),
-      'Friedrich, M. and Y. Honda., 2024, "Waste," *J. Waste*.')
-check("出版社が Ltd. 等で終わってもピリオドを重ねない（実データ回帰）",
-      fmt_reference({"authors": ["Max Friedrich", "Yuhei Honda", "Silvie Palacios"], "year": "2024",
-                     "title": "ORGANIC WASTE SEPARATION FOR LIVESTOCK",
-                     "publisher": "Ranas Ltd.", "source_type": "report"}, "en", D),
-      'Friedrich, M., Y. Honda. and S. Palacios., 2024, "ORGANIC WASTE SEPARATION FOR LIVESTOCK," Ranas Ltd.')
+print("== 末尾ピリオドを重ねない ==")
+check('出版社が "Ltd." で終わる',
+      ref({"authors": ["Friedrich, Max"], "year": "2024", "title": "Waste",
+           "publisher": "Ranas Ltd.", "source_type": "report"}, "en"),
+      "Friedrich, M., 2024, *Waste*, Ranas Ltd.")
 
-# ── 回帰: 発行組織が著者を兼ねるとき、出版社として重ねない ──
-print("== 回帰: 組織が著者＝出版社のとき重複させない ==")
-check("en 組織が著者かつ出版社（RANAS…RANAS. にしない）",
-      fmt_reference({"authors": ["RANAS"], "year": "2023", "title": "Fact Sheet",
-                     "publisher": "RANAS", "source_type": "report"}, "en", D),
-      'RANAS, 2023, "Fact Sheet".')
-check("ja 組織が著者かつ出版社",
-      fmt_reference({"authors": ["外務省"], "year": "2011", "title": "白書",
-                     "publisher": "外務省", "source_type": "report"}, "ja", D),
-      "外務省、2011年、「白書」.")
-check("出版社が別組織なら従来どおり付く",
-      fmt_reference({"authors": ["RANAS"], "year": "2023", "title": "Fact Sheet",
-                     "publisher": "Eawag", "source_type": "report"}, "en", D),
-      'RANAS, 2023, "Fact Sheet," Eawag.')
-check("組織は full 表記（組織語を含む）",
+print("== 回帰: 組織を人名に誤変換しない（実データで発生したバグ） ==")
+check('"The Manila Times" を "Times, T. M." にしない',
+      ref({"authors": ["The Manila Times"], "year": "2025", "title": "X",
+           "url": "https://www.manilatimes.net/x", "source_type": "news"}, "en"),
+      'The Manila Times, 2025, "X," (https://www.manilatimes.net/x: Retrieved on 14 May 2026).')
+check("BBC News はそのまま",
+      fmt_intext({"authors": ["BBC News"], "year": "2025"}, "en"), "(BBC News 2025)")
+check("Ranas Ltd. はそのまま",
+      fmt_intext({"authors": ["Ranas Ltd."], "year": "2024"}, "en"), "(Ranas Ltd. 2024)")
+check("個人3語はイニシャル化する（誤って組織にしない）",
+      ref({"authors": ["Marie Mea Aniasco"], "year": "2024", "title": "ALS Study",
+           "publisher": "DepEd", "place": "Manila", "source_type": "report"}, "en"),
+      "Aniasco, M. M., 2024, *ALS Study*, Manila: DepEd.")
+check("Department of Education は組織",
       fmt_intext({"authors": ["Department of Education"], "year": "2024"}, "en"),
-      "(Department of Education, 2024)")
-check("組織は full 表記（4語以上・School）",
-      fmt_intext({"authors": ["Philippine National School for the Blind"], "year": "2020"}, "en"),
-      "(Philippine National School for the Blind, 2020)")
+      "(Department of Education 2024)")
 
-# ── 言語判定 ──
 print("== 言語判定 ==")
 check("analysis優先", detect_lang({"title": "English"}, {"language": "ja"}), "ja")
 check("日本語文字で判定", detect_lang({"title": "貧困と教育", "authors": []}), "ja")
@@ -210,4 +351,4 @@ print()
 if FAILS:
     print(f"❌ {len(FAILS)}件失敗: {FAILS}")
     sys.exit(1)
-print("✅ 全テスト合格（2026年版レギュ準拠）")
+print("✅ 全テスト合格（2026年5月14日ガイドの例文を100%再現）")

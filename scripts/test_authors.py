@@ -59,10 +59,10 @@ broken = {"title": "RANAS APPROACH DATA-DRIVEN BEHAVIOUR CHANGE", "year": "2023"
           "source_type": "report"}
 check("修正前（著者なし）は年から始まってしまう",
       citations.fmt_reference(broken, "en").startswith("2023,"), True)
-fixed = ensure_authors({**broken, "publisher": "RANAS"})
-check("修正後は著者から始まる",
+fixed = ensure_authors({**broken, "publisher": "RANAS", "place": "Zurich"})
+check("修正後は著者から始まる（調査報告書の書式）",
       citations.fmt_reference(fixed, "en"),
-      'RANAS, 2023, "RANAS APPROACH DATA-DRIVEN BEHAVIOUR CHANGE".')
+      "RANAS, 2023, *RANAS APPROACH DATA-DRIVEN BEHAVIOUR CHANGE*, Zurich: RANAS.")
 
 print("== PDF直アップ時、推測されたトップページURLは捨てる ==")
 check("組織トップページ", sources.is_homepage_url("https://www.ranas.ch/"), True)

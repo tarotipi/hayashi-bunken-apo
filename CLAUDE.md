@@ -9,7 +9,7 @@
 1. **機密をコミットしない**：リポジトリは**Public**。`.env`・`papers.db`・APIキー・`ACCESS_CODE`の実値をコード/コミットに絶対に含めない（全て`.gitignore`済み or 環境変数）。新規の秘密情報も同様。
 2. **APIエラー形式は `{"error": "..."}` 固定**（`err()`を使う）。FastAPI既定の`{"detail":...}`にしない。フロントが`data.error`を読む。
 3. **SSEイベント順**（`/api/upload/stream`）：`paper_created → (pdf) → meta → summary → section×8 → done`／失敗時`error`。順序・名前を変えない。
-4. **引用ルールの正は `巻末参考文献について.pdf`（2026-04-13）**。変更したら必ず `scripts/test_citations.py` を更新して実行。CSLファイルや2019マニュアルは歴史的参照（使わない）。
+4. **引用ルールの正は `参考文献書き方.pdf`（2026-05-14・林光洋「文献リスト・引用スタイルガイド(暫定版)」）だけ**。それ以前の資料（巻末参考文献について.pdf / 2019マニュアル / 先輩実例 / CSL）は**破棄済み・参照禁止**。変更したら必ず `scripts/test_citations.py`（ガイドの例文がそのまま期待値）を更新して実行。
 5. **セキュリティ3点を新規コードでも踏襲**：href生成は`safeHref()`（http/https/mailto以外を無効化）／外部URL取得は`sources._assert_safe_url()`（内部IP拒否・リダイレクト再検証）／`ACCESS_CODE`環境変数があれば`access_gate`ミドルウェアで`/api/*`を保護。
 6. **変更後は必ず全テスト**：`bash scripts/smoke.sh` ＋ `scripts/test_citations.py` ＋ `scripts/test_sources.py` ＋ `node scripts/`相当のアポlogic（あれば）。全緑を確認してからコミット。
 7. **自分が作ったテストデータは消す**（ユーザーの実データ17件+は消さない。テスト論文はidをファイルに控えてから削除）。
@@ -70,9 +70,24 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 - **PDF直アップ時、Geminiが推測したトップページURLは捨てる**（`sources.is_homepage_url()`）。残すと巻末がパターン②になり「（https://www.ranas.ch/：…取得）」という無意味なURLが付くため
 - **APIキー解決順**: `X-API-Key` ヘッダー > `GOOGLE_API_KEY` 環境変数。サーバーに保存しない
 - **DB**: sqlite3直（ORMなし）。meta/analysisはJSON TEXTカラム。起動時に papers.json 自動取込（初回）と引用フォーマット再生成（冪等）が走る
-- **引用フォーマットの正は「巻末参考文献について.pdf」（2026-04-13、最新レギュ）**。矛盾時は 最新レギュ > 2019マニュアル > 先輩実例 の順（ユーザー確認済み）。本文中: ja（斎藤、1995年）全角 / en (Ho, 2021) 半角・年なし。地の文（intext_sub）: 斎藤（1995年）/ Aniasco(2024)。巻末ja: 第X巻、Y号・末尾半角ピリオド・Web資料はURL前改行のパターン②。巻末en: Volume X, Issue Y・著者2人「A and B.」・3人「A, B. and C.」・4人以上「A, B. and C *et al.*」（**レギュB/C/D例の通り2人目以降の個人著者は末尾ピリオド**。et al. 直前と組織名には付けない）・(URL: Retrieved on 5 December 2025)。末尾ピリオドは重ねない（出版社 "Ranas Ltd." 等の対策、citations.py `_finish`）。URL付き文献は reference_url（パターン②）も自動生成し引用タブで切替コピー。個人著者が無い場合は発行組織名（Unknown禁止）。custom-style-*.cslと2019マニュアルは歴史的参照
-- **参考文献一括コピーは `static/reflist.js`**（DOM非依存、テストは `node scripts/test_reflist.js`・smoke.sh組み込み済み）: 日本語文献→英語文献の順（2025年度先輩実例準拠）・両方あるときは＜日本語文献＞/＜英語文献＞見出し・**日本語は author_kana の読みであいうえお順**（読み未設定の件数を数えてコピー時のトーストで警告）・**英語は整形済み参考文献文字列でABC順**（meta.authors[0]で並べない。名→姓順のフルネームでも表記と並びが一致するように）・同一著者同年は 2016a年 / 2021a, の添字をコピー時に自動付与（DBのreference自体には付かない＝本文中引用コピーには反映されない）
-- **字下げはやらない**（ユーザー方針）: 巻末の「2行目以降 全角3マス字下げ」はWord側の作業。コピー文字列にインデントを混ぜると調整が面倒になるため、プレーンテキストのまま出す
+- **引用フォーマットの正は `参考文献書き方.pdf`（2026-05-14、林光洋）のみ**。テストはガイドの例文25件をそのまま期待値にしてある（`scripts/test_citations.py` が全緑＝ガイドを100%再現）。要点:
+  - 本文中引用は**カンマ無し**: en `(Smith 2020)` / `(Smith 2020: 15)` ／ ja `（山田 2020）`（全角カッコ）。2人 `and`・`・`／3人以上 `et al.`・`他`。文中形は en `Smith (2020)`（半角スペースあり）/ ja `速水（1995）`
+  - 巻末は**日本語文献も半角カンマ区切り**「著者, 年, …」で、**「年」を付けない**（`速水佑次郎, 1995, 『開発経済学』, 東京: 創文社.`）
+  - 巻号は en `Vol. 190, No. 3` / ja `第64巻第2号`。片方しか無ければその情報だけ。ページは `pp. 195-225`（pp. の後に半角スペース）
+  - イタリック（`*〜*`）は**英語の書籍名・雑誌名のみ**。日本語は『』（書籍・雑誌）と「」（論文・記事）
+  - **URLは「Web上でのみ入手できる資料」だけ**。書籍・通常のジャーナル論文・編書論文には付けない。付ける場合は同じ行に `, (URL: Retrieved on 14 May 2026).`（改行しない）。**DOIは使わない**
+  - source_type は9種: journal / book / chapter / report / working_paper / thesis / webpage / database / news。それぞれ書式が違う（citations.py `_segments`）
+  - メタは `place`（出版地）`editor`（編者）`series`（WPシリーズ・学位論文種別）も使う
+  - **著者4人以上は3人＋et al.（ja は「他」）**＝ユーザー確認済み（ガイドは本文中引用しか規定していない）
+  - 個人著者が無ければ発行組織名（Unknown禁止）。組織を人名に誤変換しない（`The Manila Times` → `Times, T. M.` にしない。citations.py `_is_org`）
+- **参考文献一括コピーは `static/reflist.js`**（DOM非依存、テストは `node scripts/test_reflist.js`・smoke.sh組み込み済み）。ガイド3.2(1)/1.2(2)準拠:
+  - 日本語文献 → 英語文献 の順。両方あれば【日本語文献】/【英語文献】の見出し
+  - 日本語文献内は「**日本語著者（author_kana の読みであいうえお順）→ アルファベット表記の組織著者（ABC順）**」（例: 秋田→大野→速水→JICA）。英語文献内はABC順
+  - **同一著者は新しい文献を先に置く**（発行年の降順）
+  - 同一著者・同一年は `2024a, 2024b`（コピー時に自動付与。DBのreference自体には付かない）
+  - **1文献＝1行**（空行を挟まない）。コピー時は `citationToHtml` が1行ずつ `<div>` で包むので、**Wordに貼ると文献ごとに独立した段落**になる
+- **字下げはやらない**（ユーザー方針）: ぶら下げインデントはWord側の作業。コピー文字列にインデントを混ぜない
+- **bot拒否サイトの救済**: URL取得が403等で弾かれたら（ChatGPT/Geminiでは開けるのにアプリで開けないケース）、`gemini.meta_from_url()` がGoogle検索グラウンディングでメタデータを取りにいく（main.py `_stream_blocked_url`）。本文が無いので8セクション解析は不可だが、参考文献と要約は作れる
 - **リッチコピー**: main.js copyCitation が text/html（*〜*→<i>）+ text/plain（アスタリスク除去）を同時書き込み。引用系コピーは必ずこれを使う
 - **URLアップロードは入力URLを常に保存**（Geminiの推測urlで上書きしない）。外部取得はブラウザUA（sources.py `_HTTP`）。bot拒否(403)は `BlockedError`→PDF直アップロード案内
 - **班デザイン**: teams.js が起動時に `/api/teams` を読み CSS変数(--a等)と班名(フィルターチップ)を全体反映。特定班フィルター中は `#team-banner` にバナー。画像は `/team-assets/{han}_{icon|cover}.{ext}`。`?design=1` で設定モーダル直開き
