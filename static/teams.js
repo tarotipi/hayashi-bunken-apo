@@ -22,7 +22,23 @@ window.Teams = (function () {
   }
 
   const name = han => teams[han]?.name || `${han}班`;
-  const color = han => teams[han]?.color || DEFAULTS[han] || '#64748b';
+  /* 白文字を載せても読める色か（白とのコントラスト比）。白や薄い黄色などを選ぶと
+     チップ・バナー・班バッジが背景に溶けて「アプリが白くなる」ため、その場合は既定色に戻す */
+  function isTooLight(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!m) return true;   // 色として解釈できない値も使わない
+    const [r, g, b] = [0, 2, 4].map(i => {
+      const v = parseInt(m[1].slice(i, i + 2), 16) / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return 1.05 / (lum + 0.05) < 1.6;
+  }
+  const fallbackColor = han => DEFAULTS[han] || '#64748b';
+  const color = han => {
+    const c = teams[han]?.color;
+    return c && !isTooLight(c) ? c : fallbackColor(han);
+  };
   const iconUrl = han => teams[han]?.icon_ext ? `/team-assets/${han}_icon.${teams[han].icon_ext}` : '';
   const coverUrl = han => teams[han]?.cover_ext ? `/team-assets/${han}_cover.${teams[han].cover_ext}` : '';
   const coverPos = han => teams[han]?.cover_pos ?? 50;
@@ -136,7 +152,7 @@ window.Teams = (function () {
   function previewTeam() {
     return {
       name: fieldVal('#tm-name') || `${editHan}班`,
-      color: fieldVal('#tm-color') || color(editHan),
+      color: isTooLight(fieldVal('#tm-color')) ? color(editHan) : fieldVal('#tm-color'),
       icon: iconUrl(editHan),
       cover: coverUrl(editHan),
       pos: overlay.querySelector('#tm-cover-pos')?.value ?? coverPos(editHan),
@@ -197,9 +213,12 @@ window.Teams = (function () {
     return function () {
       clearTimeout(t);
       t = setTimeout(async () => {
+        const picked = fieldVal('#tm-color');
+        const tooLight = isTooLight(picked);
+        if (tooLight) toast('⚠️ 薄すぎる色は白い文字が読めなくなるため使えません。濃い色を選んでください');
         await apiTeams('PATCH', `/api/teams/${editHan}`, {
           name: fieldVal('#tm-name'),
-          header_color: fieldVal('#tm-color'),
+          header_color: tooLight ? color(editHan) : picked,
           cover_pos: Number(overlay.querySelector('#tm-cover-pos')?.value ?? coverPos(editHan)),
         });
         applyToPage();
