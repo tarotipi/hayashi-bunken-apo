@@ -90,6 +90,15 @@
 </main>
 </div><!-- /.app-main -->
 
+<dialog class="modal" id="duplicate-dialog" aria-labelledby="duplicate-title">
+  <h2 id="duplicate-title">同じ文献が登録されています</h2>
+  <p></p>
+  <form method="dialog" class="modal-actions">
+    <button class="btn-plain" value="cancel" autofocus>やめる</button>
+    <button class="btn-primary" value="add">それでも追加</button>
+  </form>
+</dialog>
+
 <!-- 詳細モーダル -->
 <div class="modal-overlay" id="detail-modal" hidden>
   <div class="modal modal-detail">

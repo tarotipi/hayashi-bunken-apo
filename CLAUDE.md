@@ -53,6 +53,7 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 
 - **エラー形式は `{"error": "..."}` 固定**（フロントが `data.error` を読む。FastAPI標準の `detail` にしない。バリデーションも `main.py` のハンドラで変換済み）
 - **既存APIのURL・レスポンスキーは互換維持**: GET /api/papers, POST /api/upload, PATCH·DELETE /api/papers/{id}。新フィールドは追加のみ
+- **重複検知**: UIは送信前に POST `/api/upload/duplicates` でゴミ箱も照合（meta.urlのホスト大小・末尾/・#・utm_*を無視、元PDFはSHA-256）。外部取得・Gemini・DB更新なし。重複時は選択、判定失敗時は送信続行。`scripts/test_duplicates.py` はsmokeに含む。
 - **SSEイベント列**（POST /api/upload/stream, multipart: pdf or url + han）:
   `paper_created → (pdf) → meta → summary → section×8 → done`／失敗時 `error`。
   フロントは EventSource ではなく fetch+ReadableStream で購読（POSTのため）
@@ -137,4 +138,4 @@ bash scripts/smoke.sh              # 修正後のワンコマンド動作確認�
 - 読了ステータス・自由タグ・ダークモード（project_v2.md「面白いアイデア」「LOW」参照）
 - a/b添字は**一括コピーのときだけ**付く。本文中引用（intext）には反映されないので、同一著者・同年を2本引くときは本文側を手で `2016a年` に直す必要がある（DB全体で添字を確定してintextにも入れる案は未実装）
 - 既存データの author_kana は空。新規取り込み分はGeminiが埋めるが、既存の日本語文献は手動 or AI補完で埋める
-- 全データバックアップのワンクリックエクスポート、アップロード時の重複検知は未実装（提案止まり）
+- 全データバックアップのワンクリックエクスポートは未実装（提案止まり）

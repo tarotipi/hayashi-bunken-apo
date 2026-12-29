@@ -744,12 +744,60 @@ function pumpUploads() {
   while (activeUploads < MAX_CONCURRENT && uploadQueue.length) {
     const [fd, label] = uploadQueue.shift();
     activeUploads++;
-    uploadStream(fd, label).finally(() => {
+    checkAndUpload(fd, label).finally(() => {
       activeUploads--;
       pumpUploads();
     });
   }
   if (uploadQueue.length) setStatus(`⏳ 処理中 ${activeUploads}件 / 順番待ち ${uploadQueue.length}件`);
+}
+
+const pendingUploads = new Map();
+let duplicateDialogs = Promise.resolve();
+
+function confirmDuplicate(label, matches) {
+  // 並行アップロードでも確認ダイアログは一つずつ開く。
+  duplicateDialogs = duplicateDialogs.then(() => new Promise(resolve => {
+    const dialog = document.getElementById('duplicate-dialog');
+    const lines = matches.map(p =>
+      `「${p.title}」 ${p.han ? p.han + '班' : '班未設定'}${p.trashed ? '（ゴミ箱内）' : ''}`);
+    dialog.querySelector('p').textContent = [label, '', ...lines].join('\n');
+    dialog.returnValue = '';
+    dialog.onclose = () => resolve(dialog.returnValue === 'add');
+    dialog.showModal();
+  }));
+  return duplicateDialogs;
+}
+
+async function checkAndUpload(fd, label) {
+  let result;
+  try {
+    const res = await fetch('/api/upload/duplicates', {
+      method: 'POST', body: fd, signal: AbortSignal.timeout(30000),
+    });
+    if (res.ok) result = await res.json();
+  } catch { /* 判定できなくても従来の送信を続ける */ }
+  if (!Array.isArray(result?.matches) || !result.key) return uploadStream(fd, label);
+
+  // 同じ入力が先に処理中なら、保存後のタイトル・班で再判定する。
+  const { key, matches } = result;
+  if (pendingUploads.has(key)) {
+    await pendingUploads.get(key);
+    return checkAndUpload(fd, label);
+  }
+  const task = (async () => {
+    if (matches.length && !await confirmDuplicate(label, matches)) {
+      setStatus('');
+      return;
+    }
+    await uploadStream(fd, label);
+  })();
+  pendingUploads.set(key, task);
+  try {
+    await task;
+  } finally {
+    pendingUploads.delete(key);
+  }
 }
 
 async function uploadStream(formData, label) {

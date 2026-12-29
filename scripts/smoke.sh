@@ -11,6 +11,8 @@ echo "== 1. 引用フォーマッタ単体テスト =="
   && ok "citations" || { ng "citations"; tail -5 /tmp/smoke_cite.log; }
 command -v node > /dev/null && { node scripts/test_reflist.js > /tmp/smoke_reflist.log 2>&1 \
   && ok "reflist（参考文献一括コピー）" || { ng "reflist"; tail -5 /tmp/smoke_reflist.log; }; }
+.venv/bin/python scripts/test_duplicates.py > /tmp/smoke_duplicates.log 2>&1 \
+  && ok "duplicates（アップロード前の重複判定）" || { ng "duplicates"; tail -5 /tmp/smoke_duplicates.log; }
 .venv/bin/python scripts/test_links.py > /tmp/smoke_links.log 2>&1 \
   && ok "links（文献同士の関連付け）" || { ng "links"; tail -5 /tmp/smoke_links.log; }
 .venv/bin/python scripts/test_authors.py > /tmp/smoke_authors.log 2>&1 \

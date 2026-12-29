@@ -6,12 +6,14 @@
 
 import asyncio
 import datetime
+import hashlib
 import json
 import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
+from urllib.parse import parse_qsl, urlsplit
 
 from fastapi import FastAPI, File, Form, Header, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -237,6 +239,61 @@ def download_pdf(pid: str, dl: int = 0):
         return FileResponse(path, media_type="application/pdf", filename=fname)
     return FileResponse(path, media_type="application/pdf",
                         content_disposition_type="inline", filename=fname)
+
+
+def _url_key(url):
+    if not isinstance(url, str):
+        return None
+    try:
+        parts = urlsplit(url.strip())
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return None
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                 if not k.lower().startswith("utm_")]
+        return (parts.scheme, parts.username, parts.password, parts.hostname, parts.port,
+                parts.path.rstrip("/"), query)
+    except ValueError:
+        return None
+
+
+@app.post("/api/upload/duplicates")
+def upload_duplicates(pdf: UploadFile = File(None), url: Optional[str] = Form(None)):
+    """保存済みの文献との照合のみ。同期ハンドラでファイルI/Oをイベントループから外す。"""
+    if bool(pdf) == bool(url):
+        return err(400, "PDFまたはURLを1つ指定してください")
+    try:
+        if pdf:
+            if not pdf.size:
+                return err(400, "PDFが空です")
+            digest = hashlib.file_digest(pdf.file, "sha256").hexdigest()
+            key = "pdf:" + digest
+        else:
+            normalized = _url_key(url)
+            if not normalized:
+                return err(400, "URLが正しくありません")
+            key = "url:" + hashlib.sha256(json.dumps(normalized).encode()).hexdigest()
+
+        matches = []
+        for trashed in (False, True):
+            for paper in db.list_papers(trashed=trashed):
+                meta = paper["meta"] or {}
+                if pdf:
+                    path = db.pdf_path(paper["id"])
+                    try:
+                        if path.stat().st_size != pdf.size:
+                            continue
+                        with path.open("rb") as saved:
+                            if hashlib.file_digest(saved, "sha256").hexdigest() != digest:
+                                continue
+                    except FileNotFoundError:
+                        continue
+                elif _url_key(meta.get("url")) != normalized:
+                    continue
+                matches.append({"id": paper["id"], "title": meta.get("title") or "タイトル未設定",
+                                "han": paper["han"], "trashed": trashed})
+        return {"key": key, "matches": matches}
+    except Exception:
+        return err(500, "重複を確認できませんでした")
 
 
 @app.post("/api/upload")
